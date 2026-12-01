@@ -355,3 +355,52 @@ func TestThemeTransparentLeavesTheBackgroundUnpainted(t *testing.T) {
 		t.Fatal("the contrast background must keep its color")
 	}
 }
+
+func TestContrastTextColor(t *testing.T) {
+	dark := tcell.NewRGBColor(0x10, 0x12, 0x1A)
+	light := tcell.NewRGBColor(0xFA, 0xFB, 0xFF)
+
+	tests := []struct {
+		name       string
+		background tcell.Color
+		want       tcell.Color
+	}{
+		{"red", tcell.NewRGBColor(0xff, 0, 0), dark},
+		{"pink of the sqlit error", tcell.NewRGBColor(0xD1, 0x7F, 0xA0), dark},
+		{"dark red", tcell.NewRGBColor(0x8B, 0, 0), light},
+		{"near black", tcell.NewRGBColor(0x1A, 0x1B, 0x26), light},
+		{"white", tcell.NewRGBColor(0xff, 0xff, 0xff), dark},
+		{"named red", tcell.ColorRed, dark},
+		{"no color", tcell.ColorDefault, tcell.ColorDefault},
+	}
+
+	for _, test := range tests {
+		if got := ContrastTextColor(test.background); got != test.want {
+			t.Errorf("%s: got %v, want %v", test.name, got, test.want)
+		}
+	}
+}
+
+func TestBlendColors(t *testing.T) {
+	black, white := tcell.NewRGBColor(0, 0, 0), tcell.NewRGBColor(0xff, 0xff, 0xff)
+
+	if got := BlendColors(black, white, 0); got != black {
+		t.Errorf("share 0: got %v", got)
+	}
+
+	if got := BlendColors(black, white, 1); got != white {
+		t.Errorf("share 1: got %v", got)
+	}
+
+	if got, want := BlendColors(black, white, 0.5), tcell.NewRGBColor(0x80, 0x80, 0x80); got != want {
+		t.Errorf("share 0.5: got %v, want %v", got, want)
+	}
+
+	if got := BlendColors(tcell.ColorDefault, white, 0.5); got != white {
+		t.Errorf("no first color: got %v", got)
+	}
+
+	if got := BlendColors(black, tcell.ColorDefault, 0.5); got != black {
+		t.Errorf("no second color: got %v", got)
+	}
+}

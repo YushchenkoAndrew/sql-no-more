@@ -182,10 +182,10 @@ func legacyKey(code, shifted rune, mods int) []byte {
 			return nil
 		}
 
-		// Ctrl-Shift-V has no old form (Ctrl-V is another key, and most
-		// terminals keep Ctrl-Shift-V for pasting). It becomes Alt-Shift-V.
+		// Ctrl-Shift-V is the paste of the terminal. When one lets it through
+		// as a key, it is dropped, so that it is never taken for Ctrl-V.
 		if ctrl && shift && (code == 'v' || code == 'V') {
-			return []byte("\x1bV")
+			return nil
 		}
 
 		r := code

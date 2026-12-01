@@ -223,7 +223,8 @@ func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver
 	errorModal.AddButtons([]string{"Ok"})
 	errorModal.SetText("An error occurred")
 	errorModal.SetBackgroundColor(app.Styles.ErrorColor)
-	errorModal.SetTextColor(app.Styles.PrimaryTextColor)
+	// Light text is hard to read on a red or pink background.
+	errorModal.SetTextColor(app.ContrastTextColor(app.Styles.ErrorColor))
 	errorModal.SetButtonStyle(tcell.StyleDefault.Foreground(app.Styles.PrimaryTextColor).Background(app.Styles.PrimitiveBackgroundColor))
 	errorModal.SetFocus(0)
 
@@ -2439,7 +2440,10 @@ func (table *ResultsTable) handlePreviewData() {
 	}
 
 	markdown := rowsMarkdown(table.GetTableName(), headers, values, rows)
-	table.previewViewer.Show("rows", strings.TrimRight(markdown, "\n"), colorizeMarkdown(markdown), true, table)
+	title := table.GetTableName()
+	table.previewViewer.ShowFitted("rows", strings.TrimRight(markdown, "\n"), func(width int) string {
+		return rowsView(title, headers, values, rows, width)
+	}, true, table)
 }
 
 func (table *ResultsTable) handleShowJSONViewer(command commands.Command) {

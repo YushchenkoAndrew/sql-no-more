@@ -27,6 +27,9 @@ type TreeState struct {
 	selectedTable         string
 	searchFoundNodes      []*tview.TreeNode
 	isFiltering           bool
+	// hiddenNodes are the children that a search took out of the tree (see
+	// hideUnmatched), by the node they belong to.
+	hiddenNodes map[*tview.TreeNode][]*tview.TreeNode
 }
 
 type Tree struct {
@@ -43,6 +46,34 @@ type Tree struct {
 	loadGeneration      uint64
 	loadCancel          context.CancelFunc
 	queueUpdateDraw     func(func())
+	pendingTop          bool
+}
+
+// visibleTreeNodes lists the nodes that can be seen and chosen in the tree, from
+// the top to the bottom: the children of an open node follow the node, a closed
+// node hides them. The root is not one of them, the tree starts below it.
+func visibleTreeNodes(root *tview.TreeNode) []*tview.TreeNode {
+	if root == nil {
+		return nil
+	}
+
+	var nodes []*tview.TreeNode
+
+	var visit func(node *tview.TreeNode)
+	visit = func(node *tview.TreeNode) {
+		for _, child := range node.GetChildren() {
+			if isDataNode(child) {
+				nodes = append(nodes, child)
+			}
+
+			if child.IsExpanded() {
+				visit(child)
+			}
+		}
+	}
+	visit(root)
+
+	return nodes
 }
 
 type TreeNodeType int
@@ -152,6 +183,23 @@ func (tree *Tree) GetTreeNodeData(node *tview.TreeNode) *TreeNodeData {
 	}
 }
 
+// newTreeNode makes a node of the tree. The branch to a node is a corner and
+// treeBranchDashes dashes, the last of which tidyTreeLines turns to a space.
+func newTreeNode(text string) *tview.TreeNode {
+	return tview.NewTreeNode(text).SetIndent(treeBranchDashes)
+}
+
+// treeGraphicsColor is the color of the lines of the tree: a quiet one while the
+// tree is not in use, and a little lighter while it is, so that the names and
+// not the lines stand out.
+func treeGraphicsColor(focused bool) tcell.Color {
+	if focused {
+		return app.BlendColors(app.Styles.GraphicsColor, app.Styles.PrimaryTextColor, 0.35)
+	}
+
+	return app.Styles.GraphicsColor
+}
+
 func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 	state := &TreeState{
 		selectedDatabase: "",
@@ -171,13 +219,13 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 	}
 
 	tree.SetTopLevel(1)
-	tree.SetGraphicsColor(app.Styles.PrimaryTextColor)
+	tree.SetGraphicsColor(treeGraphicsColor(false))
 	// tree.SetBorder(true)
 	tree.SetTitle("Databases")
 	tree.SetTitleAlign(tview.AlignLeft)
 	// tree.SetBorderPadding(0, 0, 1, 1)
 
-	rootNode := tview.NewTreeNode("-")
+	rootNode := newTreeNode("-")
 	tree.SetRoot(rootNode)
 	tree.SetCurrentNode(rootNode)
 
@@ -255,20 +303,27 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 	tree.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		command := app.Keymaps.Group(app.TreeGroup).Resolve(event)
 
+		if command != commands.GotoTop && command != commands.GotoBottom {
+			tree.pendingTop = false
+		}
+
 		switch command {
 		case commands.GotoBottom:
-			childrens := tree.GetRoot().GetChildren()
-			lastNode := childrens[len(childrens)-1]
-
-			if lastNode.IsExpanded() {
-				childNodes := lastNode.GetChildren()
-				lastChildren := childNodes[len(childNodes)-1]
-				tree.SetCurrentNode(lastChildren)
-			} else {
-				tree.SetCurrentNode(lastNode)
+			tree.pendingTop = false
+			if nodes := visibleTreeNodes(tree.GetRoot()); len(nodes) > 0 {
+				tree.SetCurrentNode(nodes[len(nodes)-1])
 			}
 		case commands.GotoTop:
-			tree.SetCurrentNode(rootNode)
+			// Like in vim, the first g waits for the second one: gg.
+			if !tree.pendingTop {
+				tree.pendingTop = true
+				return nil
+			}
+
+			tree.pendingTop = false
+			if nodes := visibleTreeNodes(tree.GetRoot()); len(nodes) > 0 {
+				tree.SetCurrentNode(nodes[0])
+			}
 		case commands.PageNext:
 			tree.Move(5)
 		case commands.PagePrev:
@@ -421,7 +476,7 @@ func (tree *Tree) databasesToNodes(children map[string][]string, node *tview.Tre
 		nodeReference := node.GetReference().(string)
 
 		if key != nodeReference {
-			rootNode = tview.NewTreeNode(key)
+			rootNode = newTreeNode(key)
 			rootNode.SetExpanded(false)
 			rootNode.SetReference(key)
 			rootNode.SetColor(app.Styles.PrimaryTextColor)
@@ -433,7 +488,7 @@ func (tree *Tree) databasesToNodes(children map[string][]string, node *tview.Tre
 
 		supportsProgramming := tree.DBDriver.SupportsProgramming()
 		if supportsProgramming {
-			tablesNode := tview.NewTreeNode("tables")
+			tablesNode := newTreeNode("tables")
 			tablesNode.SetExpanded(false)
 			tablesNode.SetColor(app.Styles.PrimaryTextColor)
 
@@ -449,7 +504,7 @@ func (tree *Tree) databasesToNodes(children map[string][]string, node *tview.Tre
 		}
 
 		for _, child := range values {
-			childNode := tview.NewTreeNode(child)
+			childNode := newTreeNode(child)
 			childNode.SetExpanded(defaultExpanded)
 			childNode.SetColor(app.Styles.PrimaryTextColor)
 
@@ -518,7 +573,7 @@ func (tree *Tree) buildSchemaTree(database string, node *tview.TreeNode, tables,
 			}
 		}
 
-		schemaNode := tview.NewTreeNode(schema)
+		schemaNode := newTreeNode(schema)
 		schemaNode.SetExpanded(false)
 		schemaNode.SetReference(schema)
 		schemaNode.SetColor(app.Styles.PrimaryTextColor)
@@ -529,14 +584,14 @@ func (tree *Tree) buildSchemaTree(database string, node *tview.TreeNode, tables,
 		sort.Strings(schemaTables)
 
 		if supportsProgramming {
-			tablesNode := tview.NewTreeNode("tables")
+			tablesNode := newTreeNode("tables")
 			tablesNode.SetExpanded(false)
 			tablesNode.SetReference(fmt.Sprintf("%s.tables", schema))
 			tablesNode.SetColor(app.Styles.PrimaryTextColor)
 			schemaNode.AddChild(tablesNode)
 
 			for _, child := range schemaTables {
-				childNode := tview.NewTreeNode(child)
+				childNode := newTreeNode(child)
 				childNode.SetExpanded(true)
 				childNode.SetColor(app.Styles.PrimaryTextColor)
 				childNode.SetReference(fmt.Sprintf("%s.%s.tables.%s", database, schema, child))
@@ -544,7 +599,7 @@ func (tree *Tree) buildSchemaTree(database string, node *tview.TreeNode, tables,
 			}
 		} else {
 			for _, child := range schemaTables {
-				childNode := tview.NewTreeNode(child)
+				childNode := newTreeNode(child)
 				childNode.SetExpanded(true)
 				childNode.SetColor(app.Styles.PrimaryTextColor)
 				childNode.SetReference(fmt.Sprintf("%s.%s.%s", database, schema, child))
@@ -580,14 +635,14 @@ func (tree *Tree) addSchemaProgrammingItems(schemaNode *tview.TreeNode, database
 
 	sort.Strings(items)
 
-	sectionNode := tview.NewTreeNode(section)
+	sectionNode := newTreeNode(section)
 	sectionNode.SetExpanded(false)
 	sectionNode.SetReference(fmt.Sprintf("%s.%s.%s", database, schema, section))
 	sectionNode.SetColor(app.Styles.PrimaryTextColor)
 	schemaNode.AddChild(sectionNode)
 
 	for _, item := range items {
-		itemNode := tview.NewTreeNode(item)
+		itemNode := newTreeNode(item)
 		itemNode.SetExpanded(false)
 		itemNode.SetColor(app.Styles.PrimaryTextColor)
 		itemNode.SetReference(fmt.Sprintf("%s.%s.%s.%s", database, schema, section, item))
@@ -630,7 +685,7 @@ func (tree *Tree) addSchemaProgrammingNodes(node *tview.TreeNode, database strin
 	for _, schema := range slices.Sorted(maps.Keys(bySchema)) {
 		schemaNode := tree.findTreeChild(node, schema)
 		if schemaNode == nil {
-			schemaNode = tview.NewTreeNode(schema)
+			schemaNode = newTreeNode(schema)
 			schemaNode.SetExpanded(false)
 			schemaNode.SetReference(schema)
 			schemaNode.SetColor(app.Styles.PrimaryTextColor)
@@ -658,14 +713,14 @@ func (tree *Tree) addProgrammingNodes(functions map[string][]string, procedures 
 
 	var functionsNode *tview.TreeNode
 	functionsNodeReference := fmt.Sprintf("%s.functions", node.GetReference().(string))
-	functionsNode = tview.NewTreeNode("functions")
+	functionsNode = newTreeNode("functions")
 	functionsNode.SetExpanded(false)
 	functionsNode.SetReference(functionsNodeReference)
 	functionsNode.SetColor(app.Styles.PrimaryTextColor)
 	node.AddChild(functionsNode)
 
 	for _, function := range dbFunctions {
-		functionNode := tview.NewTreeNode(function)
+		functionNode := newTreeNode(function)
 		functionNode.SetExpanded(false)
 		functionNode.SetColor(app.Styles.PrimaryTextColor)
 		functionNode.SetReference(fmt.Sprintf("%s.%s", functionsNodeReference, function))
@@ -677,14 +732,14 @@ func (tree *Tree) addProgrammingNodes(functions map[string][]string, procedures 
 
 	var proceduresNode *tview.TreeNode
 	proceduresNodeReference := fmt.Sprintf("%s.procedures", node.GetReference().(string))
-	proceduresNode = tview.NewTreeNode("procedures")
+	proceduresNode = newTreeNode("procedures")
 	proceduresNode.SetExpanded(false)
 	proceduresNode.SetReference(proceduresNodeReference)
 	proceduresNode.SetColor(app.Styles.PrimaryTextColor)
 	node.AddChild(proceduresNode)
 
 	for _, procedure := range dbProcedures {
-		procedureNode := tview.NewTreeNode(procedure)
+		procedureNode := newTreeNode(procedure)
 		procedureNode.SetExpanded(false)
 		procedureNode.SetColor(app.Styles.PrimaryTextColor)
 		procedureNode.SetReference(fmt.Sprintf("%s.%s", proceduresNodeReference, procedure))
@@ -696,14 +751,14 @@ func (tree *Tree) addProgrammingNodes(functions map[string][]string, procedures 
 
 	var viewsNode *tview.TreeNode
 	viewsNodeReference := fmt.Sprintf("%s.views", node.GetReference().(string))
-	viewsNode = tview.NewTreeNode("views")
+	viewsNode = newTreeNode("views")
 	viewsNode.SetExpanded(false)
 	viewsNode.SetReference(viewsNodeReference)
 	viewsNode.SetColor(app.Styles.PrimaryTextColor)
 	node.AddChild(viewsNode)
 
 	for _, view := range dbViews {
-		viewNode := tview.NewTreeNode(view)
+		viewNode := newTreeNode(view)
 		viewNode.SetExpanded(false)
 		viewNode.SetColor(app.Styles.PrimaryTextColor)
 		viewNode.SetReference(fmt.Sprintf("%s.%s", viewsNodeReference, view))
@@ -853,6 +908,8 @@ func parseSearchQuery(lowerSearchText string) (ancestorFilters []string, tableNa
 }
 
 func (tree *Tree) search(searchText string) {
+	tree.restoreFilter()
+
 	rootNode := tree.GetRoot()
 	lowerSearchText := strings.ToLower(strings.TrimSpace(searchText))
 	tree.state.searchFoundNodes = []*tview.TreeNode{}
@@ -924,6 +981,10 @@ func (tree *Tree) search(searchText string) {
 	sort.SliceStable(tree.state.searchFoundNodes, func(i, j int) bool {
 		return ranks[tree.state.searchFoundNodes[i]] < ranks[tree.state.searchFoundNodes[j]]
 	})
+
+	if treeFilterEnabled() {
+		tree.state.hiddenNodes = hideUnmatched(rootNode, tree.state.searchFoundNodes)
+	}
 
 	if len(tree.state.searchFoundNodes) > 0 {
 		bestNode := tree.state.searchFoundNodes[0]
@@ -1008,7 +1069,7 @@ func (tree *Tree) SetIsFiltering(isFiltering bool) {
 // Blur func
 func (tree *Tree) RemoveHighlight() {
 	tree.SetBorderColor(app.Styles.InverseTextColor)
-	tree.SetGraphicsColor(app.Styles.InverseTextColor)
+	tree.SetGraphicsColor(treeGraphicsColor(false))
 	tree.SetTitleColor(app.Styles.InverseTextColor)
 	tree.Wrapper.SetBorderColor(app.Styles.InverseTextColor)
 	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
@@ -1043,7 +1104,7 @@ func (tree *Tree) RemoveHighlight() {
 
 func (tree *Tree) ForceRemoveHighlight() {
 	tree.SetBorderColor(app.Styles.InverseTextColor)
-	tree.SetGraphicsColor(app.Styles.InverseTextColor)
+	tree.SetGraphicsColor(treeGraphicsColor(false))
 	tree.SetTitleColor(app.Styles.InverseTextColor)
 	tree.Wrapper.SetBorderColor(app.Styles.InverseTextColor)
 	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
@@ -1067,7 +1128,7 @@ func (tree *Tree) ForceRemoveHighlight() {
 // Focus func
 func (tree *Tree) Highlight() {
 	tree.SetBorderColor(app.Styles.ActiveBorderColor)
-	tree.SetGraphicsColor(app.Styles.PrimaryTextColor)
+	tree.SetGraphicsColor(treeGraphicsColor(true))
 	tree.SetTitleColor(app.Styles.ActiveBorderColor)
 	tree.Wrapper.SetBorderColor(app.Styles.ActiveBorderColor)
 	tree.Wrapper.SetTitleColor(app.Styles.ActiveBorderColor)
@@ -1167,6 +1228,9 @@ func (tree *Tree) InitializeNodes(dbName string) {
 }
 
 func (tree *Tree) beginLoad() (uint64, context.Context) {
+	// The tree is built again: what a search hid belongs to the old one.
+	tree.restoreFilter()
+
 	tree.loadMu.Lock()
 	defer tree.loadMu.Unlock()
 	if tree.loadCancel != nil {
@@ -1219,7 +1283,7 @@ func (tree *Tree) initializeNodes(ctx context.Context, dbName string, generation
 	}
 
 	for _, database := range databases {
-		childNode := tview.NewTreeNode(database)
+		childNode := newTreeNode(database)
 		childNode.SetExpanded(dbName != "")
 		childNode.SetReference(database)
 		childNode.SetColor(app.Styles.PrimaryTextColor)

@@ -20,98 +20,71 @@ func decodeJSON(t *testing.T, text string) any {
 	return data
 }
 
-func TestJSONTreeFoldsLongArrays(t *testing.T) {
-	tree := newJSONTree(decodeJSON(t, `{"name":"x","tags":[1,2,3,4,5,6,7,8,9,10,11],"few":[1,2],"empty":[],"nested":{"k":null}}`))
-
-	want := strings.Join([]string{
-		`{`,
-		`  "empty": [],`,
-		`  "few": [`,
-		`    1,`,
-		`    2`,
-		`  ],`,
-		`  "name": "x",`,
-		`  "nested": {`,
-		`    "k": null`,
-		`  },`,
-		`  "tags": [ … 11 items ]`,
-		`}`,
-	}, "\n")
-
-	if got := tree.plain(); got != want {
-		t.Errorf("got\n%s\nwant\n%s", got, want)
+func numbers(count int) string {
+	items := make([]string, count)
+	for i := range items {
+		items[i] = "1"
 	}
+
+	return "[" + strings.Join(items, ",") + "]"
 }
 
-func TestJSONTreeTopArrayIsOpen(t *testing.T) {
-	tree := newJSONTree(decodeJSON(t, `[1,2,3,4,5,6,7,8,9,10,11,12]`))
+func TestJSONTreeFoldsOnlyLongArrays(t *testing.T) {
+	tree := newJSONTree(decodeJSON(t, `{"name":"x","tags":`+numbers(21)+`,"edge":`+numbers(20)+`,"few":[1,2],"empty":[],"nested":{"k":null}}`))
 
-	if got := len(tree.lines); got != 14 {
-		t.Errorf("%d lines, want the 12 items between the brackets", got)
+	got := tree.plain()
+
+	for _, want := range []string{
+		`  "tags": [...] // 21 items`,
+		`  "few": [`,
+		`  "empty": [],`,
+		`  "nested": {`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+
+	// An array of exactly the limit is not long: all of its items are shown.
+	if strings.Count(got, "    1,\n") < 19 {
+		t.Errorf("the array of %d items was folded:\n%s", jsonFoldAbove, got)
+	}
+
+	if tree.longArrays != 1 {
+		t.Errorf("%d long arrays, want 1", tree.longArrays)
 	}
 }
 
 func TestJSONTreeToggle(t *testing.T) {
-	tree := newJSONTree(decodeJSON(t, `{"a":[1,2,3,4,5,6,7,8,9,10,11],"b":1}`))
+	tree := newJSONTree(decodeJSON(t, `{"a":`+numbers(30)+`,"b":1}`))
 
-	// The cursor is on the folded array: it opens.
-	tree.move(1)
-
-	if !tree.toggle() || !strings.Contains(tree.plain(), "    11\n  ],") {
-		t.Fatalf("not opened:\n%s", tree.plain())
+	folded := tree.plain()
+	if folded != "{\n  \"a\": [...], // 30 items\n  \"b\": 1\n}" {
+		t.Fatalf("got\n%s", folded)
 	}
 
-	if tree.cursor != 1 {
-		t.Errorf("cursor %d, want the line of the array", tree.cursor)
+	if !tree.toggle() || len(tree.lines) != 30+5 {
+		t.Fatalf("not opened (%d lines):\n%s", len(tree.lines), tree.plain())
 	}
 
-	// On an item of the array a toggle folds the array, and the cursor goes to it.
-	tree.move(4)
-
-	if !tree.toggle() || !strings.Contains(tree.plain(), `"a": [ … 11 items ],`) {
-		t.Fatalf("not folded:\n%s", tree.plain())
-	}
-
-	if tree.cursor != 1 {
-		t.Errorf("cursor %d, want the line of the array", tree.cursor)
-	}
-
-	// A value of the top object folds the top object.
-	tree.move(1)
-
-	if !tree.toggle() {
-		t.Fatal("the top object did not fold")
-	}
-
-	if got := tree.plain(); got != "{ … 2 keys }" {
-		t.Errorf("got %q", got)
+	if !tree.toggle() || tree.plain() != folded {
+		t.Fatalf("not folded again:\n%s", tree.plain())
 	}
 }
 
-func TestJSONTreeToggleOnScalarRoot(t *testing.T) {
-	tree := newJSONTree("text")
+func TestJSONTreeNothingToFold(t *testing.T) {
+	tree := newJSONTree(decodeJSON(t, `{"a":[1,2,3]}`))
+
 	if tree.toggle() {
-		t.Error("a string cannot fold")
-	}
-
-	if tree.plain() != `"text"` {
-		t.Errorf("got %q", tree.plain())
+		t.Error("there is no long array, so there is nothing to toggle")
 	}
 }
 
-func TestJSONTreeFoldAndOpenAll(t *testing.T) {
-	tree := newJSONTree(decodeJSON(t, `{"a":{"b":[1,2]},"c":[3]}`))
+func TestJSONTreeTopListStaysOpen(t *testing.T) {
+	tree := newJSONTree(decodeJSON(t, numbers(40)))
 
-	tree.setAllFolded(true)
-
-	if got := tree.plain(); got != "{\n  \"a\": { … 1 key },\n  \"c\": [ … 1 item ]\n}" {
-		t.Errorf("got\n%s", got)
-	}
-
-	tree.setAllFolded(false)
-
-	if len(tree.lines) != 11 {
-		t.Errorf("%d lines after opening all:\n%s", len(tree.lines), tree.plain())
+	if len(tree.lines) != 42 || tree.longArrays != 0 {
+		t.Errorf("%d lines, %d long arrays; the list of rows must stay open", len(tree.lines), tree.longArrays)
 	}
 }
 
@@ -122,20 +95,5 @@ func TestJSONTreeKeepsNumbersAndText(t *testing.T) {
 		if !strings.Contains(tree.plain(), want) {
 			t.Errorf("missing %q in\n%s", want, tree.plain())
 		}
-	}
-}
-
-func TestJSONTreeCursorStaysInRange(t *testing.T) {
-	tree := newJSONTree(decodeJSON(t, `{"a":1}`))
-	tree.move(100)
-
-	if tree.cursor != len(tree.lines)-1 {
-		t.Errorf("cursor %d", tree.cursor)
-	}
-
-	tree.move(-100)
-
-	if tree.cursor != 0 {
-		t.Errorf("cursor %d", tree.cursor)
 	}
 }

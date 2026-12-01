@@ -34,6 +34,7 @@ func defaultConfig() *Config {
 			MaxQueryHistoryPerConnection: 100,
 			TreeWidth:                    30,
 			JSONViewerWordWrap:           true,
+			TreeFilter:                   true,
 			EnterOpensJSONViewer:         false,
 			EnterRunsQuery:               true,
 			ConfirmOnQuit:                false, // the option is no longer read: q quits at once

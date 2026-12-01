@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -217,4 +218,67 @@ func ThemePresetNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ContrastTextColor is the color that reads best as text on the background:
+// near black on a light one, near white on a dark one. The ratio is the one of
+// WCAG, so a red or a pink background gets the text that is easiest to read.
+// For a color that has no value (the default of the terminal) it gives back
+// the default.
+func ContrastTextColor(background tcell.Color) tcell.Color {
+	value := background.Hex()
+	if value < 0 {
+		return tcell.ColorDefault
+	}
+
+	luminance := relativeLuminance(float64(value>>16&0xff), float64(value>>8&0xff), float64(value&0xff))
+
+	dark := tcell.NewRGBColor(0x10, 0x12, 0x1A)
+	light := tcell.NewRGBColor(0xFA, 0xFB, 0xFF)
+
+	// The two ratios are (L + 0.05) / (Ldark + 0.05) and (Llight + 0.05) / (L + 0.05).
+	if contrastRatio(luminance, 0.006) >= contrastRatio(0.97, luminance) {
+		return dark
+	}
+
+	return light
+}
+
+func relativeLuminance(red, green, blue float64) float64 {
+	linear := func(channel float64) float64 {
+		channel /= 255
+		if channel <= 0.04045 {
+			return channel / 12.92
+		}
+
+		return math.Pow((channel+0.055)/1.055, 2.4)
+	}
+
+	return 0.2126*linear(red) + 0.7152*linear(green) + 0.0722*linear(blue)
+}
+
+// contrastRatio is the ratio of the luminance of the lighter color to the
+// darker one.
+func contrastRatio(lighter, darker float64) float64 {
+	return (lighter + 0.05) / (darker + 0.05)
+}
+
+// BlendColors mixes two colors: the first with a share of the second, from 0
+// (the first) to 1 (the second). A color that has no value gives the other.
+func BlendColors(first, second tcell.Color, share float64) tcell.Color {
+	a, b := first.Hex(), second.Hex()
+
+	switch {
+	case a < 0:
+		return second
+	case b < 0:
+		return first
+	}
+
+	mix := func(shift uint) int32 {
+		x, y := float64(a>>shift&0xff), float64(b>>shift&0xff)
+		return int32(x + (y-x)*min(max(share, 0), 1) + 0.5)
+	}
+
+	return tcell.NewRGBColor(mix(16), mix(8), mix(0))
 }

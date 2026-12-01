@@ -71,25 +71,13 @@ func firstNonEmpty(values ...string) string {
 
 // writeRowMarkdown writes the table of a row, and then the long values.
 func writeRowMarkdown(out *strings.Builder, headers, row []string, level int) {
+	listed, blocks := splitRowValues(headers, row)
+
 	var names, values []string
 
-	type block struct{ name, value string }
-
-	var blocks []block
-
-	for i, value := range row {
-		name := fmt.Sprintf("column %d", i+1)
-		if i < len(headers) {
-			name = headers[i]
-		}
-
-		if strings.ContainsAny(value, "\n\r") || utf8.RuneCountInString(value) > previewInlineMax || isJSONDocument(value) {
-			blocks = append(blocks, block{name, value})
-			continue
-		}
-
-		names = append(names, markdownCell(name))
-		values = append(values, markdownCell(value))
+	for _, pair := range listed {
+		names = append(names, markdownCell(pair.name))
+		values = append(values, markdownCell(pair.value))
 	}
 
 	if len(names) > 0 {

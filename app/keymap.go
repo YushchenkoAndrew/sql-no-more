@@ -118,7 +118,8 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Code: tcell.KeyEnter}, Cmd: cmd.CommitTreeFilter, Description: "Commit tree filter search"},
 		},
 		TableGroup: {
-			Bind{Key: Key{Code: tcell.KeyCtrlV}, Cmd: cmd.ColumnVisibility, Description: "Choose visible columns (saved per table)"},
+			Bind{Key: Key{Code: tcell.KeyCtrlV}, Cmd: cmd.PreviewData, Description: "Preview the data: the plan as a tree, rows as Markdown (y copies it)"},
+			Bind{Key: Key{Char: 'x'}, Cmd: cmd.ColumnVisibility, Description: "Choose visible columns (saved per table)"},
 			Bind{Key: Key{Char: '/'}, Cmd: cmd.Search, Description: "Search the results (the WHERE filter of a table)"},
 			Bind{Key: Key{Char: 'n'}, Cmd: cmd.NextFoundNode, Description: "Go to the next search match"},
 			Bind{Key: Key{Char: 'N'}, Cmd: cmd.PreviousFoundNode, Description: "Go to the previous search match"},
@@ -126,7 +127,6 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'i'}, Cmd: cmd.Edit, Description: "Change cell in place"},
 			Bind{Key: Key{Code: tcell.KeyCtrlA}, Cmd: cmd.Analyze, Description: "Open a new tab that runs EXPLAIN ANALYZE on the query"},
 			Bind{Key: Key{Char: 'p'}, Cmd: cmd.PreviewData, Description: "Preview the data: the plan as a tree, rows as Markdown (y copies it)"},
-			Bind{Key: Key{Char: 'V', Mod: tcell.ModAlt}, Cmd: cmd.PreviewData, Description: "Preview the data (Ctrl-Shift-V, which the terminal sends as Alt-V)"},
 			Bind{Key: Key{Char: 'd'}, Cmd: cmd.DeleteQuery, Description: "Open a new tab with a DELETE query for the row (or the marked rows)"},
 			Bind{Key: Key{Char: 'D'}, Cmd: cmd.Delete, Description: "Mark the row as deleted (Ctrl-S applies)"},
 			Bind{Key: Key{Char: 'w'}, Cmd: cmd.GotoNext, Description: "Go to next cell"},

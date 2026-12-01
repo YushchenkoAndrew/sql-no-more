@@ -49,7 +49,8 @@ func NewQueryPreviewModal(queries *[]models.DBDMLChange, dbdriver drivers.Driver
 	errorModal.AddButtons([]string{"Ok"})
 	errorModal.SetText("An error occurred")
 	errorModal.SetBackgroundColor(app.Styles.ErrorColor)
-	errorModal.SetTextColor(app.Styles.PrimaryTextColor)
+	// Light text is hard to read on a red or pink background.
+	errorModal.SetTextColor(app.ContrastTextColor(app.Styles.ErrorColor))
 	errorModal.SetButtonStyle(tcell.StyleDefault.Foreground(app.Styles.PrimaryTextColor).Background(app.Styles.PrimitiveBackgroundColor))
 	errorModal.SetFocus(0)
 

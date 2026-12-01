@@ -39,7 +39,6 @@ func NewJSONViewer(pages *tview.Pages) *JSONViewer {
 	textView := tview.NewTextView().
 		SetDynamicColors(true).
 		SetScrollable(true).
-		SetRegions(true).
 		SetWrap(wrapEnabled)
 	textView.SetBorder(true)
 
@@ -70,7 +69,7 @@ func NewJSONViewer(pages *tview.Pages) *JSONViewer {
 			jsonViewer.updateTitle()
 		}
 
-		if jsonViewer.handleTreeKey(event) {
+		if event.Key() == tcell.KeyRune && event.Rune() == 'c' && event.Modifiers()&tcell.ModAlt == 0 && jsonViewer.toggleFold() {
 			return nil
 		}
 
@@ -110,8 +109,8 @@ func (v *JSONViewer) ShowRows(rows []map[string]string, focus tview.Primitive) {
 	} else {
 		v.raw = text
 		v.tree = newJSONTree(jsonData(rows))
-		v.TextView.ScrollToBeginning()
 		v.renderTree()
+		v.TextView.ScrollToBeginning()
 	}
 
 	v.rows = len(rows)
@@ -122,72 +121,39 @@ func (v *JSONViewer) ShowRows(rows []map[string]string, focus tview.Primitive) {
 	App.SetFocus(v.TextView)
 }
 
-// renderTree draws the lines of the tree and marks the one of the cursor.
+// renderTree draws the lines of the tree. The dots of a folded array and the
+// note about it are dim.
 func (v *JSONViewer) renderTree() {
 	var text strings.Builder
 
-	for i, line := range v.tree.lines {
-		fmt.Fprintf(&text, `["l%d"]`, i)
+	for _, line := range v.tree.lines {
 		text.WriteString(colorizeJSON(tview.Escape(line.head)))
 
-		if line.summary != "" {
-			text.WriteString(coloredText(app.Styles.SecondaryTextColor, "", line.summary))
+		if line.dots != "" {
+			text.WriteString(coloredText(app.Styles.TertiaryTextColor, "b", line.dots))
 		}
 
 		text.WriteString(colorizeJSON(tview.Escape(line.tail)))
-		text.WriteString("[\"\"]\n")
+
+		if line.note != "" {
+			text.WriteString(coloredText(app.Styles.SecondaryTextColor, "", tview.Escape(line.note)))
+		}
+
+		text.WriteString("\n")
 	}
 
-	v.TextView.SetText(text.String())
-	v.TextView.Highlight(fmt.Sprintf("l%d", v.tree.cursor)).ScrollToHighlight()
+	v.TextView.SetText(strings.TrimRight(text.String(), "\n"))
 }
 
-// handleTreeKey moves the cursor and folds. It reports whether the key was one
-// of them.
-func (v *JSONViewer) handleTreeKey(event *tcell.EventKey) bool {
-	if v.tree == nil {
-		return false
-	}
-
-	switch event.Key() {
-	case tcell.KeyDown:
-		v.tree.move(1)
-	case tcell.KeyUp:
-		v.tree.move(-1)
-	case tcell.KeyPgDn:
-		v.tree.move(10)
-	case tcell.KeyPgUp:
-		v.tree.move(-10)
-	case tcell.KeyEnter:
-		v.tree.toggle()
-	case tcell.KeyRune:
-		if event.Modifiers()&tcell.ModAlt != 0 {
-			return false
-		}
-
-		switch event.Rune() {
-		case 'j':
-			v.tree.move(1)
-		case 'k':
-			v.tree.move(-1)
-		case 'g':
-			v.tree.moveTo(false)
-		case 'G':
-			v.tree.moveTo(true)
-		case ' ', 'o':
-			v.tree.toggle()
-		case 'E':
-			v.tree.setAllFolded(false)
-		case 'C':
-			v.tree.setAllFolded(true)
-		default:
-			return false
-		}
-	default:
+// toggleFold folds the long arrays or opens them. It reports whether the key
+// was used.
+func (v *JSONViewer) toggleFold() bool {
+	if v.tree == nil || !v.tree.toggle() {
 		return false
 	}
 
 	v.renderTree()
+	v.updateTitle()
 
 	return true
 }
@@ -318,7 +284,17 @@ func (v *JSONViewer) updateTitle() {
 	if v.status != "" {
 		title += " · " + v.status
 	} else {
-		title += " · Enter fold · E/C open/fold all · y copy · w wrap · Esc close"
+		title += " · "
+
+		if v.tree != nil && v.tree.longArrays > 0 {
+			if v.tree.folded {
+				title += "c open arrays · "
+			} else {
+				title += "c fold arrays · "
+			}
+		}
+
+		title += "y copy · w wrap · Esc close"
 	}
 
 	v.TextView.SetTitle(tview.Escape(title) + " ")

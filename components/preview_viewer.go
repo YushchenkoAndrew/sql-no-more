@@ -27,6 +27,10 @@ type PreviewViewer struct {
 	kind string
 	// status is the last thing that was done (a copy), shown in the title.
 	status string
+	// render draws the text for a width, for the text that depends on the width
+	// of the window. lastWidth is the width it was drawn for.
+	render    func(width int) string
+	lastWidth int
 }
 
 func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
@@ -45,6 +49,14 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 		AddItem(nil, 0, 1, false)
 
 	viewer := &PreviewViewer{Flex: flex, TextView: textView, Pages: pages}
+
+	// The inner rectangle is that of a box with a border; what is learned on
+	// the way is the width the text has.
+	textView.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		viewer.fit(width - 2)
+
+		return x + 1, y + 1, max(width-2, 0), max(height-2, 0)
+	})
 	viewer.updateTitle()
 
 	pages.AddPage(pageNamePreviewViewer, viewer, true, false)
@@ -79,9 +91,9 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 }
 
 // previewKey tells whether the key is the one that opens the preview, which
-// closes it again. The terminal sends Ctrl-Shift-V as Alt-V.
+// closes it again: Ctrl-V.
 func previewKey(event *tcell.EventKey) bool {
-	return event.Key() == tcell.KeyRune && event.Rune() == 'V' && event.Modifiers()&tcell.ModAlt != 0
+	return event.Key() == tcell.KeyCtrlV
 }
 
 // Show shows text. The colored text is what is drawn, the raw text is what is
@@ -92,6 +104,7 @@ func (v *PreviewViewer) Show(kind, raw, colored string, wrap bool, focus tview.P
 	v.raw = raw
 	v.status = ""
 	v.wrapEnabled = wrap
+	v.render = nil
 
 	v.TextView.SetWrap(wrap)
 	v.TextView.SetText(colored)
@@ -100,6 +113,24 @@ func (v *PreviewViewer) Show(kind, raw, colored string, wrap bool, focus tview.P
 
 	v.Pages.ShowPage(pageNamePreviewViewer)
 	App.SetFocus(v.TextView)
+}
+
+// ShowFitted shows text that is drawn for the width of the window, and again
+// when the width changes. The raw text is what is copied.
+func (v *PreviewViewer) ShowFitted(kind, raw string, render func(width int) string, wrap bool, focus tview.Primitive) {
+	v.Show(kind, raw, "", wrap, focus)
+	v.render = render
+	v.lastWidth = -1
+}
+
+// fit draws the text again when the window has another width.
+func (v *PreviewViewer) fit(width int) {
+	if v.render == nil || width < 1 || width == v.lastWidth {
+		return
+	}
+
+	v.lastWidth = width
+	v.TextView.SetText(v.render(width))
 }
 
 func (v *PreviewViewer) Hide() {

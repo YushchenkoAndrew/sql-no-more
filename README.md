@@ -32,7 +32,7 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **Instant keys.** The key handler is rewritten, so every key is answered in the same frame. Panes move with `Ctrl-H/J/K/L`.
 - **Rows to queries.** `c` turns a result row into an `UPDATE`, `d` into a `DELETE`, each in a new tab. The table is found from the query and its primary key, joins included. Nothing runs until you run it.
 - **Explain in one key.** `Ctrl-A` copies the query to a new tab and runs `EXPLAIN ANALYZE`, with full scans in red and index lookups in green. Only reading queries are analyzed; an `UPDATE` or `DELETE` is explained, never run.
-- **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches.
+- **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay (`TreeFilter = false` goes back to jumping with `n` / `N`).
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
 - **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results.
 
@@ -126,6 +126,14 @@ sql-no-more --config ./my.toml   # another config file
 | `Ctrl-A` | `EXPLAIN ANALYZE` in a new tab |
 | `Esc` | leave Insert; again to go to the results |
 
+**Tree**
+
+| Key | Does |
+| --- | --- |
+| `j` `k` · `gg` `G` | down · up · first · last node |
+| `l` `h` | open · close a node |
+| `/` · `c` `e` | filter · collapse · expand all |
+
 **Results**
 
 | Key | Does |
@@ -133,8 +141,9 @@ sql-no-more --config ./my.toml   # another config file
 | `/` `n` `N` | fuzzy search · next · previous match |
 | `v` `V` | select columns · rows |
 | `y` | copy |
-| `p` (or `Ctrl-Shift-V`, if your terminal passes it on) | preview the data: an `EXPLAIN` result as a tree (slowest step marked), rows as Markdown; `y` copies it, `w` toggles wrap |
-| `z` `Z` | JSON preview of the cell · row, or of everything selected with `v` / `V`. Arrays of more than 10 items start folded: `Enter` folds / opens, `E` / `C` open / fold all, `j` `k` move; `y` copies all of it, `w` toggles wrap |
+| `p` or `Ctrl-V` | preview the data: an `EXPLAIN` result as a tree (slowest step marked), rows as Markdown; `y` copies it, `w` toggles wrap. `Ctrl-Shift-V` stays the paste of the terminal |
+| `x` | choose the visible columns (saved per table) |
+| `z` `Z` | JSON preview of the cell · row, or of everything selected with `v` / `V`. Arrays of more than 20 items are folded to `[...]`; `c` folds / opens them; `y` copies all of it, `w` toggles wrap |
 | `c` `d` | `UPDATE` · `DELETE` query in a new tab |
 | `D` | mark the row deleted (`Ctrl-S` applies) |
 | `Ctrl-A` | explain the query |
@@ -146,6 +155,7 @@ Config file: `~/.config/lazysql/config.toml` (the same place as lazysql).
 ```toml
 [application]
 EnterRunsQuery = true            # Enter in Normal mode runs the query
+TreeFilter = true                # / in the tree shows only the matches and their parents; false walks from match to match with n / N
 
 [theme]
 Preset = "sqlit"                 # see the list below

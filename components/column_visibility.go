@@ -161,7 +161,7 @@ func (table *ResultsTable) refreshColumnVisibility() {
 	table.Select(row, column)
 
 	if table.Pagination != nil {
-		shortcut := "Ctrl-V"
+		shortcut := "x"
 		for _, bind := range app.Keymaps.Group(app.TableGroup) {
 			if bind.Cmd == commands.ColumnVisibility {
 				shortcut = strings.Trim(bind.Key.String(), "<>")

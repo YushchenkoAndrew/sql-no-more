@@ -24,6 +24,7 @@ type AppConfig struct {
 	MaxQueryHistoryPerConnection int
 	TreeWidth                    int
 	JSONViewerWordWrap           bool
+	TreeFilter                   bool
 	EnterOpensJSONViewer         bool
 	EnterRunsQuery               bool
 	ConfirmOnQuit                bool
