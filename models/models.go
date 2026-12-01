@@ -25,6 +25,7 @@ type AppConfig struct {
 	TreeWidth                    int
 	JSONViewerWordWrap           bool
 	TreeFilter                   bool
+	EscLeavesEditor              bool
 	EnterOpensJSONViewer         bool
 	EnterRunsQuery               bool
 	ConfirmOnQuit                bool

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/rivo/tview"
 
@@ -33,7 +32,6 @@ type PaginationState struct {
 	countState     CountState
 	countError     string
 	resultStatus   string
-	elapsed        time.Duration
 	loading        bool
 }
 
@@ -264,34 +262,7 @@ func (pagination *Pagination) SetOffset(offset int) {
 
 func (pagination *Pagination) SetLoading(loading bool) {
 	pagination.state.loading = loading
-	if loading {
-		// The time belongs to the result that is going to be replaced.
-		pagination.state.elapsed = 0
-	}
-
 	pagination.render()
-}
-
-// SetElapsed sets how long the query of the result on the screen took. Zero
-// shows nothing.
-func (pagination *Pagination) SetElapsed(elapsed time.Duration) {
-	pagination.state.elapsed = elapsed
-	pagination.render()
-}
-
-// formatElapsed writes how long a query took: 0.4 ms, 83 ms, 2.35 s, 1m 05s.
-func formatElapsed(elapsed time.Duration) string {
-	switch {
-	case elapsed < time.Millisecond:
-		return fmt.Sprintf("%.1f ms", float64(elapsed)/float64(time.Millisecond))
-	case elapsed < time.Second:
-		return fmt.Sprintf("%d ms", elapsed.Milliseconds())
-	case elapsed < time.Minute:
-		return fmt.Sprintf("%.2f s", elapsed.Seconds())
-	default:
-		seconds := int(elapsed.Round(time.Second) / time.Second)
-		return fmt.Sprintf("%dm %02ds", seconds/60, seconds%60)
-	}
 }
 
 func (pagination *Pagination) SetLoadingText(text string) {
@@ -317,9 +288,6 @@ func (pagination *Pagination) render() {
 	}
 	if pagination.state.resultStatus != "" {
 		text += " " + pagination.state.resultStatus
-	}
-	if pagination.state.elapsed > 0 && !pagination.state.loading {
-		text += " · " + formatElapsed(pagination.state.elapsed)
 	}
 
 	color := app.Styles.PrimaryTextColor

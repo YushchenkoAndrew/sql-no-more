@@ -701,7 +701,11 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 
 		return event
 	case commands.WidenTree, commands.NarrowTree:
-		if home.leftWrapperVisible && table != nil {
+		// - and = sort the results, so they resize the tree only while the tree
+		// has the keyboard. + resizes it from anywhere.
+		fromTree := home.FocusedWrapper == focusedWrapperLeft || event.Key() == tcell.KeyRune && event.Rune() == '+'
+
+		if home.leftWrapperVisible && table != nil && fromTree {
 			delta := treeResizeStep
 			if command == commands.NarrowTree {
 				delta = -treeResizeStep

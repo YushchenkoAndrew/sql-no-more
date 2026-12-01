@@ -32,6 +32,8 @@ type JSONViewer struct {
 	rows int
 	// status is the last thing that was done (a copy), shown in the title.
 	status string
+	// pageName is the name of the page of this viewer, one for each viewer.
+	pageName string
 }
 
 func NewJSONViewer(pages *tview.Pages) *JSONViewer {
@@ -42,13 +44,7 @@ func NewJSONViewer(pages *tview.Pages) *JSONViewer {
 		SetWrap(wrapEnabled)
 	textView.SetBorder(true)
 
-	flex := tview.NewFlex().
-		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(textView, 0, 4, true).
-			AddItem(nil, 0, 1, false), 0, 4, true).
-		AddItem(nil, 0, 1, false)
+	flex := largePopup(textView)
 
 	jsonViewer := &JSONViewer{
 		Flex:        flex,
@@ -59,7 +55,7 @@ func NewJSONViewer(pages *tview.Pages) *JSONViewer {
 
 	jsonViewer.updateTitle()
 
-	pages.AddPage(pageNameJSONViewer, jsonViewer, true, false)
+	jsonViewer.pageName = fmt.Sprintf("%s_%p", pageNameJSONViewer, jsonViewer)
 
 	textView.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		command := app.Keymaps.Group(app.JSONViewerGroup).Resolve(event)
@@ -117,8 +113,7 @@ func (v *JSONViewer) ShowRows(rows []map[string]string, focus tview.Primitive) {
 	v.status = ""
 	v.updateTitle()
 
-	v.Pages.ShowPage(pageNameJSONViewer)
-	App.SetFocus(v.TextView)
+	showPopup(v.Pages, v.pageName, v.Flex, v.TextView)
 }
 
 // renderTree draws the lines of the tree. The dots of a folded array and the
@@ -301,7 +296,7 @@ func (v *JSONViewer) updateTitle() {
 }
 
 func (v *JSONViewer) Hide() {
-	v.Pages.HidePage(pageNameJSONViewer)
+	v.Pages.RemovePage(v.pageName)
 	if v.primitiveToFocus != nil {
 		App.SetFocus(v.primitiveToFocus)
 	}

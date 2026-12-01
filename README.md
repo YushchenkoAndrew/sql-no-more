@@ -32,8 +32,8 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **Instant keys.** The key handler is rewritten, so every key is answered in the same frame. Panes move with `Ctrl-H/J/K/L`.
 - **Rows to queries.** `c` turns a result row into an `UPDATE`, `d` into a `DELETE`, each in a new tab. The table is found from the query and its primary key, joins included. Nothing runs until you run it.
 - **Explain in one key.** `Ctrl-A` copies the query to a new tab and runs `EXPLAIN ANALYZE`, with full scans in red and index lookups in green. Only reading queries are analyzed; an `UPDATE` or `DELETE` is explained, never run.
-- **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay `Enter` shows the whole tree again with the cursor on the match, and `n` / `N` go to the other matches (`TreeFilter = false` only jumps from match to match, without hiding anything).
-- **How long it took.** The line under the results ends with the time of the query (`· 83 ms`, `· 2.35 s`), for the editor and for table pages.
+- **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay. `Enter` shows the whole tree again with the cursor on the match, and `n` / `N` go to the other matches (`TreeFilter = false` only jumps from match to match, without hiding anything).
+- **How long it took.** The title of the results shows the time of the query at its right (`[^j] Results · 83 ms`, `· 2.35 s`) for queries run in the editor.
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
 - **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results.
 
@@ -125,7 +125,7 @@ sql-no-more --config ./my.toml   # another config file
 | `Ctrl-/` | comment the line or selection |
 | `Ctrl-Backspace` `Alt-Backspace` | delete the word before the cursor (Insert mode) |
 | `Ctrl-A` | `EXPLAIN ANALYZE` in a new tab |
-| `Esc` | leave Insert; again to go to the results |
+| `Esc` | leave Insert (in Normal mode it does nothing; `Ctrl-J` goes to the results) |
 
 **Tree**
 
@@ -141,6 +141,7 @@ sql-no-more --config ./my.toml   # another config file
 | --- | --- |
 | `/` `n` `N` | fuzzy search · next · previous match |
 | `v` `V` | select columns · rows |
+| `-` `=` | sort the column of the cursor, descending · ascending (`J` `K` too) |
 | `y` | copy |
 | `p` or `Ctrl-V` | preview the data: an `EXPLAIN` result as a tree (slowest step marked), rows as Markdown; `y` copies it, `w` toggles wrap. `Ctrl-Shift-V` stays the paste of the terminal |
 | `x` | choose the visible columns (saved per table) |
@@ -156,6 +157,7 @@ Config file: `~/.config/lazysql/config.toml` (the same place as lazysql).
 ```toml
 [application]
 EnterRunsQuery = true            # Enter in Normal mode runs the query
+EscLeavesEditor = false         # true: Esc in Normal mode goes to the results
 TreeFilter = true                # / in the tree shows only the matches and their parents; false walks from match to match with n / N
 
 [theme]

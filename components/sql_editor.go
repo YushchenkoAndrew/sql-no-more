@@ -393,8 +393,15 @@ func (e *SQLEditor) handleKey(event *tcell.EventKey) {
 	e.syncMode()
 
 	if res.Leave {
+		// Esc in Normal mode stays in the editor: it is a key that is pressed
+		// out of habit, and the results are one Ctrl-J away. The option
+		// EscLeavesEditor brings the old way back.
 		e.hideAutocomplete()
-		e.leave()
+
+		if app.App.Config().EscLeavesEditor {
+			e.leave()
+		}
+
 		return
 	}
 

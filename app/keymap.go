@@ -141,6 +141,8 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'o'}, Cmd: cmd.AppendNewRow, Description: "Append new row"},
 			Bind{Key: Key{Char: 'O'}, Cmd: cmd.DuplicateRow, Description: "Duplicate row"},
 			Bind{Key: Key{Char: 'J'}, Cmd: cmd.SortDesc, Description: "Sort descending"},
+			Bind{Key: Key{Char: '-'}, Cmd: cmd.SortDesc, Description: "Sort the column of the cursor, descending"},
+			Bind{Key: Key{Char: '='}, Cmd: cmd.SortAsc, Description: "Sort the column of the cursor, ascending"},
 			Bind{Key: Key{Char: 'R'}, Cmd: cmd.Refresh, Description: "Refresh the current table"},
 			Bind{Key: Key{Char: '#'}, Cmd: cmd.ExactCount, Description: "Calculate or cancel exact row count"},
 			Bind{Key: Key{Char: 'K'}, Cmd: cmd.SortAsc, Description: "Sort ascending"},

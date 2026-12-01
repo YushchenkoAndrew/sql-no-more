@@ -55,7 +55,7 @@ func TestEditorEscapeLeavesInsertEvenWithSuggestions(t *testing.T) {
 	}
 }
 
-func TestEditorEscapeInNormalModeLeavesSynchronously(t *testing.T) {
+func TestEditorEscapeInNormalModeStaysInTheEditor(t *testing.T) {
 	editor := NewSQLEditor("")
 	left := 0
 	editor.SetOnLeave(func() { left++ })
@@ -66,8 +66,8 @@ func TestEditorEscapeInNormalModeLeavesSynchronously(t *testing.T) {
 	}
 
 	pressEditor(editor, editorKey(tcell.KeyEscape))
-	if left != 1 {
-		t.Fatalf("second Escape ran the leave callback %d times, want once, before the call returned", left)
+	if left != 0 || editor.vimMode != VimModeNormal {
+		t.Fatalf("second Escape: left=%d mode=%v, want the editor to stay in Normal mode", left, editor.vimMode)
 	}
 }
 

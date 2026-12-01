@@ -31,6 +31,10 @@ type PreviewViewer struct {
 	// of the window. lastWidth is the width it was drawn for.
 	render    func(width int) string
 	lastWidth int
+	// pageName is the name of the page of this viewer. Every viewer has a name
+	// of its own: with one name for all, the viewer of the tab that was opened
+	// last took the page of the others.
+	pageName string
 }
 
 func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
@@ -40,15 +44,10 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 		SetWrap(false)
 	textView.SetBorder(true)
 
-	flex := tview.NewFlex().
-		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(textView, 0, 8, true).
-			AddItem(nil, 0, 1, false), 0, 8, true).
-		AddItem(nil, 0, 1, false)
+	flex := largePopup(textView)
 
 	viewer := &PreviewViewer{Flex: flex, TextView: textView, Pages: pages}
+	viewer.pageName = fmt.Sprintf("%s_%p", pageNamePreviewViewer, viewer)
 
 	// The inner rectangle is that of a box with a border; what is learned on
 	// the way is the width the text has.
@@ -58,8 +57,6 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 		return x + 1, y + 1, max(width-2, 0), max(height-2, 0)
 	})
 	viewer.updateTitle()
-
-	pages.AddPage(pageNamePreviewViewer, viewer, true, false)
 
 	textView.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		isCopy := event.Key() == tcell.KeyRune && event.Rune() == 'y' && event.Modifiers()&tcell.ModAlt == 0
@@ -90,6 +87,31 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 	return viewer
 }
 
+// largePopup puts a view in the middle of the screen, with a margin of a few
+// cells: about 94% of the width and 92% of the height. The JSON viewer and the
+// preview show text that is wide and long, and the small window of before
+// clipped them.
+func largePopup(view tview.Primitive) *tview.Flex {
+	return tview.NewFlex().
+		AddItem(nil, 0, 1, false).
+		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
+			AddItem(nil, 0, 1, false).
+			AddItem(view, 0, 24, true).
+			AddItem(nil, 0, 1, false), 0, 30, true).
+		AddItem(nil, 0, 1, false)
+}
+
+// showPopup puts the popup in front of all the pages and gives the keyboard to
+// its view. The page is added each time, so that it is the front one whatever
+// was added after it, and the focus goes to the view with it: with the page
+// only shown, the keys could stay with the table under the popup until it was
+// clicked.
+func showPopup(pages *tview.Pages, name string, popup, view tview.Primitive) {
+	pages.RemovePage(name)
+	pages.AddPage(name, popup, true, true)
+	App.SetFocus(view)
+}
+
 // previewKey tells whether the key is the one that opens the preview, which
 // closes it again: Ctrl-V.
 func previewKey(event *tcell.EventKey) bool {
@@ -111,8 +133,7 @@ func (v *PreviewViewer) Show(kind, raw, colored string, wrap bool, focus tview.P
 	v.TextView.ScrollToBeginning()
 	v.updateTitle()
 
-	v.Pages.ShowPage(pageNamePreviewViewer)
-	App.SetFocus(v.TextView)
+	showPopup(v.Pages, v.pageName, v.Flex, v.TextView)
 }
 
 // ShowFitted shows text that is drawn for the width of the window, and again
@@ -134,7 +155,7 @@ func (v *PreviewViewer) fit(width int) {
 }
 
 func (v *PreviewViewer) Hide() {
-	v.Pages.HidePage(pageNamePreviewViewer)
+	v.Pages.RemovePage(v.pageName)
 
 	if v.primitiveToFocus != nil {
 		App.SetFocus(v.primitiveToFocus)

@@ -344,7 +344,7 @@ func (table *ResultsTable) WithEditor() *ResultsTable {
 
 	table.Wrapper.AddItem(editor, 14, 0, true)
 	table.SetBorder(true)
-	table.SetTitle(" [^j] Results ")
+	table.SetElapsed(0)
 	table.SetTitleAlign(tview.AlignLeft)
 
 	tableWrapper := tview.NewFlex().SetDirection(tview.FlexColumnCSS)
@@ -1545,7 +1545,7 @@ func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editor
 		}
 
 		table.finishEditorQuery(run)
-		table.Pagination.SetElapsed(elapsed)
+		table.SetElapsed(elapsed)
 		if len(table.GetRecords()) == 0 && len(result.Columns) > 0 {
 			table.appendEditorQueryBatch(drivers.QueryBatch{Columns: result.Columns})
 			table.state.editorResultAvailable = true
@@ -1644,7 +1644,7 @@ func (table *ResultsTable) runEditorDMLQuery(ctx context.Context, run *editorQue
 		table.SetResultsInfo(result)
 		table.SetQueryStatus("")
 		table.SetLoading(false)
-		table.Pagination.SetElapsed(elapsed)
+		table.SetElapsed(elapsed)
 		// Clear filtering state before closing the quit confirmation: closing it
 		// can synchronously trigger Home.focusTab, which re-focuses the editor
 		// while filtering is still active.
@@ -1886,6 +1886,11 @@ func (table *ResultsTable) SetResultsInfo(text string) {
 func (table *ResultsTable) SetLoading(show bool) {
 	table.state.isLoading = show
 	table.Pagination.SetLoading(show)
+
+	if show {
+		// The time belongs to the results that are going to be replaced.
+		table.SetElapsed(0)
+	}
 }
 
 func (table *ResultsTable) invalidateCSVExport() {
@@ -2210,7 +2215,7 @@ func (table *ResultsTable) fetchRecords(sort string, onError func(), onSuccess f
 			table.Select(1, 0)
 			table.Pagination.SetPageInfo(max(len(visibleRows)-1, 0), page.HasNextPage)
 			table.SetLoading(false)
-			table.Pagination.SetElapsed(elapsed)
+			table.SetElapsed(elapsed)
 			logFirstUsefulResult("records", started, map[string]any{
 				"database": databaseName,
 				"table":    tableName,
