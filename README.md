@@ -34,7 +34,7 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **Explain in one key.** `Ctrl-A` copies the query to a new tab and runs `EXPLAIN ANALYZE`, with full scans in red and index lookups in green. Only reading queries are analyzed; an `UPDATE` or `DELETE` is explained, never run.
 - **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches.
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
-- **Mouse and touchpad.** Click to focus, swipe left/right to scroll wide results.
+- **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results.
 
 ## Install
 
@@ -110,6 +110,7 @@ sql-no-more --config ./my.toml   # another config file
 | --- | --- |
 | `Ctrl-H` `Ctrl-J` `Ctrl-K` `Ctrl-L` | tree · results · editor · editor |
 | `Ctrl-E` | new editor tab |
+| `Ctrl-W` | close the current tab (also while typing in the editor) |
 | `[` `]` | previous · next tab |
 | `Ctrl-C` | quit, no questions |
 
@@ -121,6 +122,7 @@ sql-no-more --config ./my.toml   # another config file
 | `Enter` in Normal mode | run the query |
 | `Ctrl-K` in Insert mode | open or take a completion |
 | `Ctrl-/` | comment the line or selection |
+| `Ctrl-Backspace` `Alt-Backspace` | delete the word before the cursor (Insert mode) |
 | `Ctrl-A` | `EXPLAIN ANALYZE` in a new tab |
 | `Esc` | leave Insert; again to go to the results |
 
@@ -153,7 +155,7 @@ Border = "#6D8DC4"               # override single colors
 
 Presets: `sqlit` (default), `lazygit`, `default`, `light`, `dracula`, `gruvbox-dark`, `solarized-light`, `nord`, `tokyo-night`, `catppuccin-mocha`.
 
-Transparency is the terminal's job. Set its opacity, for example kitty `background_opacity 0.8`, alacritty `opacity = 0.8`, ghostty `background-opacity = 0.8`.
+`Transparent` also turns off the highlight of the line with the cursor. Transparency is the terminal's job. Set its opacity, for example kitty `background_opacity 0.8`, alacritty `opacity = 0.8`, ghostty `background-opacity = 0.8`.
 
 ## Troubleshooting
 
@@ -161,6 +163,7 @@ Transparency is the terminal's job. Set its opacity, for example kitty `backgrou
 | --- | --- |
 | `Ctrl-Enter` types a new line | The terminal cannot tell it from Enter (GNOME Terminal and other VTE ones, Konsole). Use `Alt-Enter`, `Ctrl-R` or `F5`. kitty, foot, ghostty, wezterm, alacritty, iTerm2, xterm and tmux (`extended-keys on`) work. |
 | The terminal acts oddly after a crash | Run `reset`. `SQL_NO_MORE_PLAIN_KEYS=1` turns the extended key protocol off. |
+| Touchpad swipe does not scroll | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log`, swipe, and look for `mouse` lines. A `scroll-left` / `scroll-right` line means the terminal sends the swipe; with only `scroll-up` / `scroll-down` it does not, and `Ctrl` + wheel or `h` / `l` still move. |
 | A key does nothing | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log` shows what the terminal sends. |
 | Keys feel slow | `SQL_NO_MORE_LATENCY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.jsonl` logs every key that takes over 16 ms to draw. |
 | Nix: hash mismatch | `nix run .#update-vendor-hash`, then commit `nix/vendor-hash`. |

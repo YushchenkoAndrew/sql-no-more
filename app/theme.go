@@ -20,8 +20,9 @@ type ThemeConfig struct {
 	// names listed in Theme.colors, values are anything tcell.GetColor
 	// accepts (a color name, "#RRGGBB" or "default").
 	Colors map[string]string `toml:"Colors,omitempty"`
-	// Transparent leaves the main background unpainted, so the background
-	// (and the opacity) of the terminal shows through.
+	// Transparent leaves the main background and the highlight of the line
+	// with the cursor unpainted, so the background (and the opacity) of the
+	// terminal shows through.
 	Transparent bool `toml:"Transparent,omitempty"`
 }
 
@@ -191,6 +192,7 @@ func NewTheme(cfg ThemeConfig) (*Theme, error) {
 	}
 	if cfg.Transparent {
 		theme.PrimitiveBackgroundColor = tcell.ColorDefault
+		theme.EditorCursorLineColor = tcell.ColorDefault
 	}
 	return theme, nil
 }

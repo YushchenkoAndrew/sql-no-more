@@ -132,8 +132,12 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 		}
 
 		if event != nil {
+			x, y := event.Position()
+			if name := scrollActionName(action); name != "" {
+				app.LogMouse(name, x, y, int(event.Modifiers()))
+			}
+
 			if right, sideways := sidewaysScroll(action, event.Modifiers()); sideways {
-				x, y := event.Position()
 				if home.scrollSideways(x, y, right) {
 					return action, nil
 				}
@@ -491,7 +495,9 @@ func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKe
 		// text field or the editor. [ and ] are free in the editor's Normal
 		// mode, so they still switch tabs there.
 		tabStep := command == commands.TabPrev || command == commands.TabNext
-		if home.isTextEntryFocused() && !(tabStep && editorInCommandMode()) {
+		// Ctrl-W is not printable, so it closes the tab while typing too.
+		closeKey := command == commands.TabClose && event.Key() == tcell.KeyCtrlW
+		if home.isTextEntryFocused() && !closeKey && !(tabStep && editorInCommandMode()) {
 			return event
 		}
 	default:
@@ -618,7 +624,7 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	case commands.SwitchToConnectionsView:
 		mainPages.SwitchToPage(pageNameConnections)
 	case commands.Quit:
-		showQuitConfirmation()
+		quit()
 		return nil
 	case commands.Save:
 		if home.ReadOnly {
@@ -746,9 +752,25 @@ func (home *Home) openQueryTab(name, query string) *ResultsTable {
 	return table
 }
 
+// scrollActionName names a wheel action for the log; other actions have none.
+func scrollActionName(action tview.MouseAction) string {
+	switch action {
+	case tview.MouseScrollUp:
+		return "scroll-up"
+	case tview.MouseScrollDown:
+		return "scroll-down"
+	case tview.MouseScrollLeft:
+		return "scroll-left"
+	case tview.MouseScrollRight:
+		return "scroll-right"
+	}
+
+	return ""
+}
+
 // sidewaysScroll tells whether a mouse action scrolls to the side, and which
 // way. A touchpad sends the left and right wheel; for a mouse with a plain
-// wheel, Shift turns the up and down wheel into the same.
+// wheel, Ctrl turns the up and down wheel into the same.
 func sidewaysScroll(action tview.MouseAction, modifiers tcell.ModMask) (right, sideways bool) {
 	switch action {
 	case tview.MouseScrollLeft:
@@ -756,9 +778,9 @@ func sidewaysScroll(action tview.MouseAction, modifiers tcell.ModMask) (right, s
 	case tview.MouseScrollRight:
 		return true, true
 	case tview.MouseScrollUp:
-		return false, modifiers&tcell.ModShift != 0
+		return false, modifiers&tcell.ModCtrl != 0
 	case tview.MouseScrollDown:
-		return true, modifiers&tcell.ModShift != 0
+		return true, modifiers&tcell.ModCtrl != 0
 	}
 
 	return false, false
@@ -783,17 +805,19 @@ func (home *Home) scrollSideways(x, y int, right bool) bool {
 		step = 1
 	}
 
+	if home.leftWrapperVisible && pointInside(home.LeftWrapper, x, y) {
+		return false
+	}
+
 	if table.Editor != nil && pointInside(table.Editor, x, y) {
 		table.Editor.scrollSideways(step * editorSideStep)
 		return true
 	}
 
-	if pointInside(table, x, y) {
-		table.scrollColumns(step)
-		return true
-	}
-
-	return false
+	// Anywhere else on the tab the columns move. The pointer may be over a
+	// border or the page bar, which is no reason to do nothing.
+	table.scrollColumns(step)
+	return true
 }
 
 // pointInside reports whether the cell (x, y) of the screen is in the primitive.

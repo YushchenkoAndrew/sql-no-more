@@ -36,7 +36,7 @@ func defaultConfig() *Config {
 			JSONViewerWordWrap:           false,
 			EnterOpensJSONViewer:         false,
 			EnterRunsQuery:               true,
-			ConfirmOnQuit:                true,
+			ConfirmOnQuit:                false, // the option is no longer read: q quits at once
 			MaxOpenConnections:           models.DefaultMaxOpenConnections,
 			MaxIdleConnections:           models.DefaultMaxIdleConnections,
 			ExactCountThreshold:          models.DefaultExactCountThreshold,

@@ -130,6 +130,20 @@ func (tree *Tree) GetTreeNodeData(node *tview.TreeNode) *TreeNodeData {
 		nodeType = NodeTypeSection
 	}
 
+	// A schema node is referenced by the bare name of the schema, which looks
+	// just like a database. It sits one level deeper: under its database, and
+	// it must never become the selected database (a query would then be sent
+	// to a database named "public").
+	if nodeType == NodeTypeDatabase && useSchemas {
+		if path := tree.GetPath(node); len(path) > 2 {
+			if parent, ok := path[1].GetReference().(string); ok {
+				nodeType = NodeTypeSection
+				schema = database
+				database = parent
+			}
+		}
+	}
+
 	return &TreeNodeData{
 		Type:     nodeType,
 		Database: database,

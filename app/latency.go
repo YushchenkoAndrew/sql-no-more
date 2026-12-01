@@ -35,6 +35,21 @@ func logKey(event *tcell.EventKey) {
 	})
 }
 
+// LogMouse writes the mouse action as tview decoded it, to find out what a
+// touchpad or a mouse sends.
+func LogMouse(action string, x, y, modifiers int) {
+	if !keyLogEnabled {
+		return
+	}
+
+	logger.Debug("mouse", map[string]any{
+		"action":    action,
+		"x":         x,
+		"y":         y,
+		"modifiers": modifiers,
+	})
+}
+
 // slowKeyThreshold is the delay above which a key is logged as slow.
 const slowKeyThreshold = 16 * time.Millisecond
 

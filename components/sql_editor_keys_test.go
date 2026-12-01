@@ -450,3 +450,28 @@ func TestEditorCtrlAAnalyzesWhileTyping(t *testing.T) {
 		t.Fatalf("text = %q, the query must stay as it was", got)
 	}
 }
+
+func TestEditorCtrlAndAltBackspaceDeleteAWord(t *testing.T) {
+	for name, event := range map[string]*tcell.EventKey{
+		"alt":  tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModAlt),
+		"ctrl": tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModCtrl),
+	} {
+		editor := NewSQLEditor("")
+		typeEditor(editor, "SELECT name FROM users")
+
+		pressEditor(editor, event)
+		if got := editor.GetText(); got != "SELECT name FROM " {
+			t.Fatalf("%s: text = %q, want the last word gone", name, got)
+		}
+
+		pressEditor(editor, event)
+		if got := editor.GetText(); got != "SELECT name " {
+			t.Fatalf("%s: text = %q, want one more word gone", name, got)
+		}
+
+		pressEditor(editor, editorKey(tcell.KeyBackspace2))
+		if got := editor.GetText(); got != "SELECT name" {
+			t.Fatalf("%s: text = %q, plain Backspace deletes one character", name, got)
+		}
+	}
+}

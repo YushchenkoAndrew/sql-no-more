@@ -499,6 +499,10 @@ func toVimKey(event *tcell.EventKey) (vimedit.Key, bool) {
 	case tcell.KeyBacktab:
 		return vimedit.Key{Code: vimedit.KeyBacktab}, true
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
+		// Ctrl-Backspace and Alt-Backspace delete a word, like Ctrl-W of Vim.
+		if event.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) != 0 {
+			return vimedit.CtrlKey('w'), true
+		}
 		return vimedit.Key{Code: vimedit.KeyBackspace}, true
 	case tcell.KeyDelete:
 		return vimedit.Key{Code: vimedit.KeyDelete}, true

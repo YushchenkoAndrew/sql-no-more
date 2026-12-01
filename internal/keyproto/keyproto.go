@@ -164,9 +164,12 @@ func legacyKey(code, shifted rune, mods int) []byte {
 	case 27:
 		key = []byte("\x1b")
 	case 127, 8:
+		// Ctrl-Backspace has no old form of its own: ^H is Ctrl-H, which
+		// moves between the panes. It becomes Alt-Backspace, which deletes
+		// a word in the editor.
 		key = []byte("\x7f")
 		if ctrl {
-			key = []byte("\x08")
+			alt = true
 		}
 	case ' ':
 		key = []byte(" ")

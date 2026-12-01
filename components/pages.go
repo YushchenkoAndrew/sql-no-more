@@ -13,37 +13,10 @@ var (
 	quitConfirmationModal *ConfirmationModal
 )
 
-func showQuitConfirmation() {
-	if !app.App.Config().ConfirmOnQuit {
-		app.App.Stop()
-		return
-	}
-	if mainPages == nil {
-		app.App.Stop()
-		return
-	}
-
-	if mainPages.HasPage(pageNameConfirmation) {
-		// The dialog is already up. A background task (e.g. a table finishing
-		// loading) may have stolen focus from it, leaving it undismissable, so
-		// re-assert focus instead of silently doing nothing.
-		if quitConfirmationModal != nil {
-			app.App.SetFocus(quitConfirmationModal)
-		}
-		return
-	}
-
-	confirmationModal := NewConfirmationModal("Exit LazySQL?")
-	quitConfirmationModal = confirmationModal
-	confirmationModal.SetDoneFunc(func(_ int, buttonLabel string) {
-		mainPages.RemovePage(pageNameConfirmation)
-		quitConfirmationModal = nil
-		if buttonLabel == confirmationYes {
-			app.App.Stop()
-		}
-	})
-	mainPages.AddPage(pageNameConfirmation, confirmationModal, true, true)
-	app.App.SetFocus(confirmationModal)
+// quit leaves the program at once. Stop waits for the running tasks, which may
+// be waiting for the event loop, so it must not run on it.
+func quit() {
+	go app.App.Stop()
 }
 
 func closeQuitConfirmation() {

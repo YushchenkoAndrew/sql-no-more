@@ -134,7 +134,7 @@ func NewConnectionSelection(connectionForm *ConnectionForm, connectionPages *mod
 			connectionPages.SwitchToPage(pageNameConnectionForm)
 		case commands.Quit:
 			if wrapper.HasFocus() {
-				showQuitConfirmation()
+				quit()
 				return nil
 			}
 		}

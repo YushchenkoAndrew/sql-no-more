@@ -107,6 +107,7 @@ func (status *HelpStatus) SetStatusOnEditorView() {
 		{label: "History", cmd: commands.ToggleQueryHistory},
 		{label: "Normal mode", key: "<Esc>"},
 		{label: "Tabs", key: "[ ]"},
+		{label: "Close tab", key: "<Ctrl-W>"},
 		{label: "Tree", cmd: commands.MoveLeft},
 	}, app.EditorGroup, app.HomeGroup, app.GlobalGroup)
 }

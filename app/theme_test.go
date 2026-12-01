@@ -347,6 +347,10 @@ func TestThemeTransparentLeavesTheBackgroundUnpainted(t *testing.T) {
 		t.Fatalf("background = %v, want the terminal's own", theme.PrimitiveBackgroundColor)
 	}
 
+	if theme.EditorCursorLineColor != tcell.ColorDefault {
+		t.Fatalf("cursor line = %v, want it unpainted too", theme.EditorCursorLineColor)
+	}
+
 	if theme.ContrastBackgroundColor == tcell.ColorDefault {
 		t.Fatal("the contrast background must keep its color")
 	}
