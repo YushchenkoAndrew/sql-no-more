@@ -32,7 +32,8 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **Instant keys.** The key handler is rewritten, so every key is answered in the same frame. Panes move with `Ctrl-H/J/K/L`.
 - **Rows to queries.** `c` turns a result row into an `UPDATE`, `d` into a `DELETE`, each in a new tab. The table is found from the query and its primary key, joins included. Nothing runs until you run it.
 - **Explain in one key.** `Ctrl-A` copies the query to a new tab and runs `EXPLAIN ANALYZE`, with full scans in red and index lookups in green. Only reading queries are analyzed; an `UPDATE` or `DELETE` is explained, never run.
-- **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay (`TreeFilter = false` goes back to jumping with `n` / `N`).
+- **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay `Enter` shows the whole tree again with the cursor on the match, and `n` / `N` go to the other matches (`TreeFilter = false` only jumps from match to match, without hiding anything).
+- **How long it took.** The line under the results ends with the time of the query (`· 83 ms`, `· 2.35 s`), for the editor and for table pages.
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
 - **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results.
 

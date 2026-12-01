@@ -24,13 +24,21 @@ func (tree *Tree) Draw(screen tcell.Screen) {
 //
 // The tree view draws a branch as a corner and as many dashes as the indent of
 // the node, so a branch of three dashes is drawn and the last of them is
-// blanked: the name is then a space away from its branch.
+// blanked: the name is then a space away from its branch. It also joins the
+// branches: the tree view draws every branch with the corner of a last child
+// when the borders are rounded, so a corner that has a branch or a line under
+// it, which means that the node has a sibling below, becomes a tee. The row
+// under the screen is taken to hold a sibling.
 func tidyTreeLines(screen cellScreen, x, y, width, height int) {
 	for row := y; row < y+height; row++ {
 		for col := x; col < x+width; col++ {
-			corner, _, _, _ := screen.GetContent(col, row)
+			corner, _, cornerStyle, _ := screen.GetContent(col, row)
 			if corner != '├' && corner != '╰' && corner != '└' {
 				continue
+			}
+
+			if corner != '├' && (row+1 >= y+height || continuesDown(screen, col, row+1)) {
+				screen.SetContent(col, row, '├', nil, cornerStyle)
 			}
 
 			end := col + 1
@@ -53,3 +61,16 @@ func tidyTreeLines(screen cellScreen, x, y, width, height int) {
 // treeBranchDashes is the indent of a node: the dashes of its branch, the last
 // of which is blanked by tidyTreeLines.
 const treeBranchDashes = 3
+
+// continuesDown tells whether the cell holds a line or a branch that goes on
+// from the corner above it.
+func continuesDown(screen cellScreen, x, y int) bool {
+	below, _, _, _ := screen.GetContent(x, y)
+
+	switch below {
+	case '│', '├', '╰', '└', '╭', '┌':
+		return true
+	}
+
+	return false
+}

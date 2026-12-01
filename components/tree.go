@@ -386,6 +386,10 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 			if filterText == "" {
 				tree.ClearSearch()
 			} else {
+				if treeFilterEnabled() {
+					tree.leaveFilter()
+				}
+
 				if len(tree.state.searchFoundNodes) > 0 {
 					tree.FoundNodeCountInput.SetText(fmt.Sprintf("[1/%d]", len(tree.state.searchFoundNodes)))
 				} else {
@@ -1202,6 +1206,21 @@ func (tree *Tree) goToFoundNode(direction int) {
 	tree.SetCurrentNode(target)
 	tree.state.currentFocusFoundNode = target
 	tree.FoundNodeCountInput.SetText(fmt.Sprintf("[%d/%d]", targetIndex+1, len(found)))
+}
+
+// leaveFilter gives the whole tree back after a search was confirmed with
+// Enter. The tree is closed but for the way to the node that was chosen, which
+// keeps the cursor; n and N go on from there to the other matches.
+func (tree *Tree) leaveFilter() {
+	tree.restoreFilter()
+
+	current := tree.GetCurrentNode()
+
+	tree.CollapseAll()
+
+	if current != nil && len(tree.state.searchFoundNodes) > 0 {
+		expandAncestors(current, tree.GetRoot())
+	}
 }
 
 func (tree *Tree) CollapseAll() {

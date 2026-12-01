@@ -1535,6 +1535,7 @@ func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editor
 	// failed queries while validation failures never reach history.
 	table.addEditorQueryToHistory(query)
 	result, err := table.streamEditorQuery(ctx, run, query)
+	elapsed := time.Since(run.started)
 	if !table.isCurrentEditorQuery(run) {
 		return
 	}
@@ -1544,6 +1545,7 @@ func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editor
 		}
 
 		table.finishEditorQuery(run)
+		table.Pagination.SetElapsed(elapsed)
 		if len(table.GetRecords()) == 0 && len(result.Columns) > 0 {
 			table.appendEditorQueryBatch(drivers.QueryBatch{Columns: result.Columns})
 			table.state.editorResultAvailable = true
@@ -1608,6 +1610,7 @@ func (table *ResultsTable) runEditorDMLQuery(ctx context.Context, run *editorQue
 
 	table.addEditorQueryToHistory(query)
 	result, err := table.DBDriver.ExecuteDMLStatement(ctx, run.database, query)
+	elapsed := time.Since(run.started)
 	ddl := isSchemaMutatingQuery(query)
 	if err == nil && ddl {
 		if table.Home != nil {
@@ -1641,6 +1644,7 @@ func (table *ResultsTable) runEditorDMLQuery(ctx context.Context, run *editorQue
 		table.SetResultsInfo(result)
 		table.SetQueryStatus("")
 		table.SetLoading(false)
+		table.Pagination.SetElapsed(elapsed)
 		// Clear filtering state before closing the quit confirmation: closing it
 		// can synchronously trigger Home.focusTab, which re-focuses the editor
 		// while filtering is still active.
@@ -2168,6 +2172,7 @@ func (table *ResultsTable) fetchRecords(sort string, onError func(), onSuccess f
 		}
 
 		page, visibleRows, err := FetchRecordsPage(ctx, table.DBDriver, databaseName, tableName, where, sort, offset, pageSize)
+		elapsed := time.Since(started)
 		logDatabaseOperation(ctx, "fetch_records", started, map[string]any{
 			"database": databaseName,
 			"table":    tableName,
@@ -2205,6 +2210,7 @@ func (table *ResultsTable) fetchRecords(sort string, onError func(), onSuccess f
 			table.Select(1, 0)
 			table.Pagination.SetPageInfo(max(len(visibleRows)-1, 0), page.HasNextPage)
 			table.SetLoading(false)
+			table.Pagination.SetElapsed(elapsed)
 			logFirstUsefulResult("records", started, map[string]any{
 				"database": databaseName,
 				"table":    tableName,
