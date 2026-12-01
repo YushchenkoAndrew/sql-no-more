@@ -63,6 +63,17 @@ type TreeNodeData struct {
 	Name     string
 }
 
+// isDataNode reports whether the node stands for a database object. The root
+// node and the placeholder shown while loading have no reference.
+func isDataNode(node *tview.TreeNode) bool {
+	if node == nil {
+		return false
+	}
+
+	_, ok := node.GetReference().(string)
+	return ok
+}
+
 func (tree *Tree) GetTreeNodeData(node *tview.TreeNode) *TreeNodeData {
 	key := node.GetReference().(string)
 	supportsProgramming := tree.DBDriver.SupportsProgramming()
@@ -256,6 +267,29 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 			// Can't "select" the current node via TreeView api.
 			// So fake it by sending it a Enter key event
 			return tcell.NewEventKey(tcell.KeyEnter, 0, 0)
+		case commands.ExpandNode:
+			// Opens a closed section or database and opens a table. An open
+			// node stays as it is, so L can be pressed freely.
+			node := tree.GetCurrentNode()
+			if !isDataNode(node) {
+				break
+			}
+
+			switch tree.GetTreeNodeData(node).Type {
+			case NodeTypeSection, NodeTypeDatabase:
+				if !node.IsExpanded() {
+					return tcell.NewEventKey(tcell.KeyEnter, 0, 0)
+				}
+			default:
+				return tcell.NewEventKey(tcell.KeyEnter, 0, 0)
+			}
+		case commands.CollapseNode:
+			if node := tree.GetCurrentNode(); isDataNode(node) && node.IsExpanded() {
+				switch tree.GetTreeNodeData(node).Type {
+				case NodeTypeSection, NodeTypeDatabase:
+					node.SetExpanded(false)
+				}
+			}
 		case commands.Search:
 			tree.RemoveHighlight()
 			App.SetFocus(tree.Filter)
@@ -305,7 +339,7 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 	tree.Filter.SetFieldStyle(tcell.StyleDefault.Background(app.Styles.PrimitiveBackgroundColor).Foreground(tview.Styles.PrimaryTextColor))
 	tree.Filter.SetPlaceholderStyle(tcell.StyleDefault.Background(app.Styles.PrimitiveBackgroundColor).Foreground(tview.Styles.InverseTextColor))
 	tree.Filter.SetBorderPadding(0, 0, 0, 0)
-	tree.Filter.SetBorderColor(app.Styles.PrimaryTextColor)
+	tree.Filter.SetBorderColor(app.Styles.ActiveBorderColor)
 	tree.Filter.SetLabel("Search: ")
 	tree.Filter.SetLabelColor(app.Styles.InverseTextColor)
 
@@ -328,7 +362,10 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 	tree.Wrapper.SetDirection(tview.FlexRow)
 	tree.Wrapper.SetBorder(true)
 	tree.Wrapper.SetBorderPadding(0, 0, 1, 1)
-	tree.Wrapper.SetTitleColor(app.Styles.PrimaryTextColor)
+	tree.Wrapper.SetTitle(" [^h] Databases ")
+	tree.Wrapper.SetTitleAlign(tview.AlignLeft)
+	tree.Wrapper.SetBorderColor(app.Styles.InverseTextColor)
+	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
 
 	tree.Wrapper.AddItem(tree.Filter, 1, 0, false)
 	tree.Wrapper.AddItem(tree.FoundNodeCountInput, 1, 0, false)
@@ -959,7 +996,9 @@ func (tree *Tree) RemoveHighlight() {
 	tree.SetBorderColor(app.Styles.InverseTextColor)
 	tree.SetGraphicsColor(app.Styles.InverseTextColor)
 	tree.SetTitleColor(app.Styles.InverseTextColor)
-	// tree.GetRoot().SetColor(app.Styles.InverseTextColor)
+	tree.Wrapper.SetBorderColor(app.Styles.InverseTextColor)
+	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
+	// tree.GetRoot().SetColor(app.Styles.PrimaryTextColor)
 
 	childrens := tree.GetRoot().GetChildren()
 
@@ -969,7 +1008,7 @@ func (tree *Tree) RemoveHighlight() {
 		childrenIsCurrentNode := children.GetReference() == tree.GetCurrentNode().GetReference()
 
 		if !childrenIsCurrentNode && currentColor == app.Styles.PrimaryTextColor {
-			children.SetColor(app.Styles.InverseTextColor)
+			children.SetColor(app.Styles.PrimaryTextColor)
 		}
 
 		childrenOfChildren := children.GetChildren()
@@ -980,7 +1019,7 @@ func (tree *Tree) RemoveHighlight() {
 			childrenIsCurrentNode := children.GetReference() == tree.GetCurrentNode().GetReference()
 
 			if !childrenIsCurrentNode && currentColor == app.Styles.PrimaryTextColor {
-				children.SetColor(app.Styles.InverseTextColor)
+				children.SetColor(app.Styles.PrimaryTextColor)
 			}
 
 		}
@@ -992,18 +1031,20 @@ func (tree *Tree) ForceRemoveHighlight() {
 	tree.SetBorderColor(app.Styles.InverseTextColor)
 	tree.SetGraphicsColor(app.Styles.InverseTextColor)
 	tree.SetTitleColor(app.Styles.InverseTextColor)
-	tree.GetRoot().SetColor(app.Styles.InverseTextColor)
+	tree.Wrapper.SetBorderColor(app.Styles.InverseTextColor)
+	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
+	tree.GetRoot().SetColor(app.Styles.PrimaryTextColor)
 
 	childrens := tree.GetRoot().GetChildren()
 
 	for _, children := range childrens {
 
-		children.SetColor(app.Styles.InverseTextColor)
+		children.SetColor(app.Styles.PrimaryTextColor)
 
 		childrenOfChildren := children.GetChildren()
 
 		for _, children := range childrenOfChildren {
-			children.SetColor(app.Styles.InverseTextColor)
+			children.SetColor(app.Styles.PrimaryTextColor)
 		}
 
 	}
@@ -1011,9 +1052,11 @@ func (tree *Tree) ForceRemoveHighlight() {
 
 // Focus func
 func (tree *Tree) Highlight() {
-	tree.SetBorderColor(app.Styles.PrimaryTextColor)
+	tree.SetBorderColor(app.Styles.ActiveBorderColor)
 	tree.SetGraphicsColor(app.Styles.PrimaryTextColor)
-	tree.SetTitleColor(app.Styles.PrimaryTextColor)
+	tree.SetTitleColor(app.Styles.ActiveBorderColor)
+	tree.Wrapper.SetBorderColor(app.Styles.ActiveBorderColor)
+	tree.Wrapper.SetTitleColor(app.Styles.ActiveBorderColor)
 	tree.GetRoot().SetColor(app.Styles.PrimaryTextColor)
 
 	childrens := tree.GetRoot().GetChildren()

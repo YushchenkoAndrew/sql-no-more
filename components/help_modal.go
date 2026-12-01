@@ -1,6 +1,7 @@
 package components
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
@@ -10,6 +11,28 @@ import (
 	"github.com/jorgerojas26/lazysql/commands"
 	"github.com/jorgerojas26/lazysql/keymap"
 )
+
+// helpGroupOrder is the order of the groups in the help; groups that are not
+// listed follow it alphabetically.
+var helpGroupOrder = []string{
+	app.HomeGroup, app.TreeGroup, app.TableGroup, app.EditorGroup, app.GlobalGroup,
+}
+
+// helpGroupTitles are the names the groups are shown under.
+var helpGroupTitles = map[string]string{
+	app.GlobalGroup:       "Global",
+	app.HomeGroup:         "Moving between panes",
+	app.TreeGroup:         "Tree",
+	app.TreeFilterGroup:   "Tree search",
+	app.TableGroup:        "Results table",
+	app.EditorGroup:       "SQL editor",
+	app.ConnectionGroup:   "Connections",
+	app.SidebarGroup:      "Sidebar",
+	app.QueryPreviewGroup: "Query preview",
+	app.QueryHistoryGroup: "Query history",
+	app.TabbedMenuGroup:   "Tabs",
+	app.JSONViewerGroup:   "JSON viewer",
+}
 
 type KeybindGroup struct {
 	Group string
@@ -33,28 +56,33 @@ func NewHelpModal() *HelpModal {
 		Wrapper: tview.NewFlex(),
 	}
 
-	modal.KeybindGroups = append(modal.KeybindGroups, KeybindGroup{
-		Group: app.GlobalGroup,
-		Binds: app.Keymaps.Global,
-	})
+	groups := map[string][]keymap.Bind{app.GlobalGroup: app.Keymaps.Global}
 	for group, binds := range app.Keymaps.Groups {
+		groups[group] = binds
+	}
+
+	names := make([]string, 0, len(groups))
+	for group := range groups {
+		names = append(names, group)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		return helpGroupRank(names[i]) < helpGroupRank(names[j]) ||
+			helpGroupRank(names[i]) == helpGroupRank(names[j]) && names[i] < names[j]
+	})
+
+	for _, group := range names {
 		modal.KeybindGroups = append(modal.KeybindGroups, KeybindGroup{
 			Group: group,
-			Binds: binds,
+			Binds: groups[group],
 		})
 	}
 
-	for _, keybindGroup := range modal.KeybindGroups {
-		for _, bind := range keybindGroup.Binds {
-			if len(bind.Key.String()) > len(modal.LongestKey) {
-				modal.LongestKey = bind.Key.String()
-			}
-		}
-	}
-
 	modal.Table.SetBorder(true)
-	modal.Table.SetBorderColor(app.Styles.PrimaryTextColor)
-	modal.Table.SetTitle(" Keybindings ")
+	modal.Table.SetBorderColor(app.Styles.ActiveBorderColor)
+	modal.Table.SetBorderPadding(1, 1, 3, 3)
+	modal.Table.SetTitle(" Keybindings    / search    Esc close ")
+	modal.Table.SetTitleAlign(tview.AlignLeft)
+	modal.Table.SetTitleColor(app.Styles.ActiveBorderColor)
 	modal.Table.SetSelectable(true, false)
 	modal.Table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
 
@@ -67,13 +95,14 @@ func NewHelpModal() *HelpModal {
 
 	modal.Wrapper.SetDirection(tview.FlexRow)
 
+	// The help takes most of the screen: there are a lot of keys to read.
 	modal.AddItem(nil, 0, 1, false).
 		AddItem(
 			tview.NewFlex().SetDirection(tview.FlexColumn).
 				AddItem(nil, 0, 1, false).
-				AddItem(modal.Wrapper, 0, 1, true).
+				AddItem(modal.Wrapper, 0, 12, true).
 				AddItem(nil, 0, 1, false),
-			0, 3, true).
+			0, 14, true).
 		AddItem(nil, 0, 1, false)
 
 	modal.Filter.SetDoneFunc(func(key tcell.Key) {
@@ -122,49 +151,115 @@ func (modal *HelpModal) showSearchBar(show bool) {
 	}
 }
 
+// helpGroupRank is the position of a group in the help.
+func helpGroupRank(group string) int {
+	for i, name := range helpGroupOrder {
+		if name == group {
+			return i
+		}
+	}
+
+	return len(helpGroupOrder)
+}
+
+// helpRow is one line of the help: a command with all the keys that run it.
+type helpRow struct {
+	keys        []string
+	description string
+}
+
+// helpRows merges the binds that do the same thing, such as Ctrl-L and Ctrl-K
+// for the editor, into one row.
+func helpRows(binds []keymap.Bind) []helpRow {
+	var rows []helpRow
+
+	for _, bind := range binds {
+		merged := false
+		for i := range rows {
+			if rows[i].description == bind.Description {
+				rows[i].keys = append(rows[i].keys, bind.Key.String())
+				merged = true
+				break
+			}
+		}
+
+		if !merged {
+			rows = append(rows, helpRow{keys: []string{bind.Key.String()}, description: bind.Description})
+		}
+	}
+
+	return rows
+}
+
 func (modal *HelpModal) fillTable(filter string) {
 	modal.Table.Clear()
 
-	var filtered []KeybindGroup
+	normalize := func(text string) string {
+		return strings.ReplaceAll(strings.ToLower(text), " ", "")
+	}
+	wanted := normalize(filter)
+
+	type section struct {
+		title string
+		rows  []helpRow
+	}
+
+	var sections []section
+	longestKey := 0
 
 	for _, group := range modal.KeybindGroups {
-		var groupBinds []keymap.Bind
-		for _, bind := range group.Binds {
-			if filter != "" &&
-				!strings.Contains(strings.ReplaceAll(strings.ToLower(bind.Description), " ", ""), strings.ReplaceAll(strings.ToLower(filter), " ", "")) &&
-				!strings.Contains(strings.ReplaceAll(strings.ToLower(bind.Key.String()), " ", ""), strings.ReplaceAll(strings.ToLower(filter), " ", "")) {
+		var rows []helpRow
+		for _, row := range helpRows(group.Binds) {
+			keys := strings.Join(row.keys, "  ")
+			if wanted != "" && !strings.Contains(normalize(row.description), wanted) && !strings.Contains(normalize(keys), wanted) {
 				continue
 			}
-			groupBinds = append(groupBinds, bind)
+
+			longestKey = max(longestKey, len([]rune(strings.Join(row.keys, "  "))))
+			rows = append(rows, row)
 		}
-		if len(groupBinds) > 0 {
-			filtered = append(filtered, KeybindGroup{
-				Group: group.Group,
-				Binds: groupBinds,
-			})
+
+		if len(rows) == 0 {
+			continue
 		}
+
+		title := helpGroupTitles[group.Group]
+		if title == "" {
+			title = strings.ToUpper(group.Group[:1]) + group.Group[1:]
+		}
+		sections = append(sections, section{title: title, rows: rows})
 	}
 
-	for _, group := range filtered {
+	keyStyle := tcell.StyleDefault.Foreground(app.Styles.SecondaryTextColor).Bold(true)
+
+	for i, section := range sections {
 		rowCount := modal.Table.GetRowCount()
-		groupNameCell := tview.NewTableCell(strings.ToUpper(group.Group))
-		groupNameCell.SetTextColor(app.Styles.TertiaryTextColor)
-		groupNameCell.SetSelectable(rowCount == 0)
-
-		modal.Table.SetCell(rowCount, 0, tview.NewTableCell("").SetSelectable(false))
-		modal.Table.SetCell(rowCount+1, 0, groupNameCell)
-		modal.Table.SetCell(rowCount+2, 0, tview.NewTableCell("").SetSelectable(false))
-
-		for i, key := range group.Binds {
-			keyText := key.Key.String()
-
-			if len(keyText) < len(modal.LongestKey) {
-				keyText = strings.Repeat(" ", len(modal.LongestKey)-len(keyText)) + keyText
-			}
-			modal.Table.SetCell(rowCount+3+i, 0, tview.NewTableCell(keyText).SetAlign(tview.AlignRight).SetTextColor(app.Styles.SecondaryTextColor))
-			modal.Table.SetCell(rowCount+3+i, 1, tview.NewTableCell(key.Description).SetAlign(tview.AlignLeft).SetExpansion(1))
+		if i > 0 {
+			modal.Table.SetCell(rowCount, 0, tview.NewTableCell("").SetSelectable(false))
+			rowCount++
 		}
 
+		// A heading with a rule that runs across the whole width.
+		modal.Table.SetCell(rowCount, 0, tview.NewTableCell(section.title).
+			SetTextColor(app.Styles.ActiveBorderColor).
+			SetAttributes(tcell.AttrBold).
+			SetSelectable(rowCount == 0))
+		modal.Table.SetCell(rowCount, 1, tview.NewTableCell(strings.Repeat("─", 200)).
+			SetTextColor(app.Styles.InverseTextColor).
+			SetExpansion(1).
+			SetSelectable(false))
+		modal.Table.SetCell(rowCount+1, 0, tview.NewTableCell("").SetSelectable(false))
+
+		for j, row := range section.rows {
+			keyText := strings.Join(row.keys, "  ")
+			if pad := longestKey - len([]rune(keyText)); pad > 0 {
+				keyText += strings.Repeat(" ", pad)
+			}
+
+			modal.Table.SetCell(rowCount+2+j, 0, tview.NewTableCell(keyText+"   ").SetStyle(keyStyle).SetAlign(tview.AlignLeft))
+			modal.Table.SetCell(rowCount+2+j, 1, tview.NewTableCell(row.description).SetAlign(tview.AlignLeft).SetExpansion(1))
+		}
 	}
+
 	modal.Table.ScrollToBeginning()
 }

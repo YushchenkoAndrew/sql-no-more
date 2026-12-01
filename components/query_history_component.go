@@ -62,7 +62,7 @@ func NewQueryHistoryComponent(connectionIdentifier string, onSelect func(query s
 		SetFixed(1, 0)
 
 	qhc.table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
-	qhc.table.SetBorderColor(app.Styles.PrimaryTextColor)
+	qhc.table.SetBorderColor(app.Styles.ActiveBorderColor)
 	qhc.table.SetTitle(" Query History (Newest First) ")
 
 	layout := tview.NewFlex().SetDirection(tview.FlexRow).

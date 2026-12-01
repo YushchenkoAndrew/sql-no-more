@@ -274,7 +274,7 @@ func TestSQLAutocompleteRequestsColumnsForUncachedTable(t *testing.T) {
 	editor.SetColumnCompletionLoader(func(table string) { called = table })
 	editor.SetText("users.", true)
 
-	editor.triggerAutocomplete()
+	editor.triggerAutocomplete(false)
 	if called != "users" {
 		t.Fatalf("column loader called for %q, want users", called)
 	}

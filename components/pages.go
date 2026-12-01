@@ -92,8 +92,8 @@ func MainPages() *tview.Pages {
 	mainPages.SetBackgroundColor(app.Styles.PrimitiveBackgroundColor)
 	mainPages.AddPage(pageNameConnections, NewConnectionPages().Grid, true, true)
 
-	// Show global dialogs from application-level shortcuts and signals.
-	app.App.SetOnQuitRequest(showQuitConfirmation)
+	// Show global dialogs from application-level shortcuts. Ctrl-C and the
+	// interrupt signal leave without asking.
 	app.App.SetOnThemePickerRequest(showThemePicker)
 
 	return mainPages

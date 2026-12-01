@@ -67,7 +67,7 @@ func TestColumnVisibilityTableIntegration(t *testing.T) {
 		t.Fatal(setupError)
 	}
 	text := simulationText(screen)
-	if strings.Contains(text, "secret_value") || strings.Contains(text, "row_pk") || !strings.Contains(text, "Alice") || !strings.Contains(text, "Columns [V]") || !strings.Contains(text, "2 hidden") {
+	if strings.Contains(text, "secret_value") || strings.Contains(text, "row_pk") || !strings.Contains(text, "Alice") || !strings.Contains(text, "Columns [Ctrl-V]") || !strings.Contains(text, "2 hidden") {
 		t.Fatalf("unexpected visible grid:\n%s", text)
 	}
 

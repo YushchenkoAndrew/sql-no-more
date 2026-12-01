@@ -58,7 +58,7 @@ func NewSavedQueriesComponent(connectionIdentifier string, onSelect func(query s
 		SetFixed(1, 0)
 
 	sqc.table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
-	sqc.table.SetBorderColor(app.Styles.PrimaryTextColor)
+	sqc.table.SetBorderColor(app.Styles.ActiveBorderColor)
 	sqc.table.SetTitle(" Saved Queries ")
 
 	layout := tview.NewFlex().SetDirection(tview.FlexRow).

@@ -40,6 +40,9 @@ type Home struct {
 	metadataCache        *metadataCache
 	metadataCacheMu      sync.Mutex
 	schemaLoader         *schemaLoader
+	// lastEditor is the editor tab that was in use last, the one Ctrl-K and
+	// Ctrl-L go back to from a table.
+	lastEditor *Tab
 }
 
 func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
@@ -121,7 +124,24 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 	maincontent.AddItem(rightWrapper, 0, 5, false)
 
 	home.AddItem(maincontent, 0, 1, false)
-	// home.AddItem(home.HelpStatus, 1, 1, false)
+	home.AddItem(home.HelpStatus, 1, 0, false)
+	home.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if action == tview.MouseLeftDown && event != nil {
+			x, y := event.Position()
+			home.focusPaneAt(x, y)
+		}
+
+		if event != nil {
+			if right, sideways := sidewaysScroll(action, event.Modifiers()); sideways {
+				x, y := event.Position()
+				if home.scrollSideways(x, y, right) {
+					return action, nil
+				}
+			}
+		}
+
+		return action, event
+	})
 
 	home.SetInputCapture(home.homeInputCapture)
 
@@ -148,12 +168,8 @@ func (home *Home) subscribeToTreeChanges() {
 
 			home.showTable(databaseName, tableName)
 		case eventTreeIsFiltering:
-			isFiltering := stateChange.Value.(bool)
-			if isFiltering {
-				home.SetInputCapture(nil)
-			} else {
-				home.SetInputCapture(home.homeInputCapture)
-			}
+			// Nothing to do: homeInputCapture asks the focused widget whether
+			// text is being typed, so it never has to be switched off.
 		case eventTreeSelectedFunction:
 			home.createOrFocusEditorTab()
 			currentTab := home.TabbedPane.GetCurrentTab()
@@ -395,7 +411,7 @@ func canReuseTabForFilter(tab, currentTab *Tab, where string) bool {
 func (home *Home) focusRightWrapper() {
 	home.Tree.RemoveHighlight()
 
-	home.RightWrapper.SetBorderColor(app.Styles.PrimaryTextColor)
+	home.RightWrapper.SetBorderColor(app.Styles.ActiveBorderColor)
 	home.LeftWrapper.SetBorderColor(app.Styles.InverseTextColor)
 	home.TabbedPane.Highlight()
 	tab := home.TabbedPane.GetCurrentTab()
@@ -412,25 +428,29 @@ func (home *Home) focusTab(tab *Tab) {
 		table := tab.Content.(*ResultsTable)
 		table.HighlightAll()
 
-		if table.GetIsFiltering() {
-			go func() {
-				if table.Filter != nil {
-					app.App.SetFocus(table.Filter.Input)
-					table.Filter.HighlightLocal()
-				} else if table.Editor != nil {
-					app.App.SetFocus(table.Editor)
-					table.Editor.Highlight()
-				}
+		if table.Editor != nil {
+			home.lastEditor = tab
+		}
 
-				table.RemoveHighlightTable()
-				app.App.Draw()
-			}()
+		if table.GetIsFiltering() {
+			// SetFocus is safe inside key handlers. Moving focus later from a
+			// goroutine would let the next key arrive while it still sits on
+			// the previous widget.
+			if table.Filter != nil {
+				app.App.SetFocus(table.Filter.Input)
+				table.Filter.HighlightLocal()
+			} else if table.Editor != nil {
+				app.App.SetFocus(table.Editor)
+				table.Editor.Highlight()
+			}
+
+			table.RemoveHighlightTable()
 		} else {
 			table.SetInputCapture(table.tableInputCapture)
 			app.App.SetFocus(table)
 		}
 
-		if tab.Name == tabNameEditor {
+		if table.GetIsFiltering() && table.Editor != nil {
 			home.HelpStatus.SetStatusOnEditorView()
 		} else {
 			home.HelpStatus.SetStatusOnTableView()
@@ -442,7 +462,8 @@ func (home *Home) focusLeftWrapper() {
 	home.Tree.Highlight()
 
 	home.RightWrapper.SetBorderColor(app.Styles.InverseTextColor)
-	home.LeftWrapper.SetBorderColor(app.Styles.PrimaryTextColor)
+	home.LeftWrapper.SetBorderColor(app.Styles.ActiveBorderColor)
+	home.HelpStatus.SetStatusOnTree()
 
 	tab := home.TabbedPane.GetCurrentTab()
 
@@ -460,102 +481,57 @@ func (home *Home) focusLeftWrapper() {
 	home.FocusedWrapper = focusedWrapperLeft
 }
 
-func (home *Home) isCurrentTabFiltering() bool {
-	tab := home.TabbedPane.GetCurrentTab()
-
-	if tab != nil {
-		table := tab.Content.(*ResultsTable)
-		return table.GetIsFiltering()
-	}
-
-	return false
-}
-
 func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKey {
-	var tab *Tab
-
 	command := app.Keymaps.Group(app.TableGroup).Resolve(event)
 
 	switch command {
-	case commands.TabPrev:
-
-		tab := home.TabbedPane.GetCurrentTab()
-
-		if tab != nil {
-			table := tab.Content.(*ResultsTable)
-			if tab.Name == tabNameEditor {
-				if table.Editor != nil && table.Editor.vimMode == VimModeInsert {
-					return event
-				}
-				home.TabbedPane.SwitchToPreviousTab()
-				return nil
-			}
-			if !table.GetIsEditing() && !table.GetIsFiltering() {
-				home.TabbedPane.SwitchToPreviousTab()
-				// home.focusTab(home.TabbedPane.SwitchToPreviousTab())
-				return nil
-			}
-
-		}
-
-		return event
-	case commands.TabNext:
-		tab := home.TabbedPane.GetCurrentTab()
-
-		if tab != nil {
-			table := tab.Content.(*ResultsTable)
-			if tab.Name == tabNameEditor {
-				if table.Editor != nil && table.Editor.vimMode == VimModeInsert {
-					return event
-				}
-				home.TabbedPane.SwitchToNextTab()
-				return nil
-			}
-			if !table.GetIsEditing() && !table.GetIsFiltering() {
-				home.TabbedPane.SwitchToNextTab()
-				// home.focusTab(home.TabbedPane.SwitchToNextTab())
-				return nil
-			}
-		}
-
-		return event
-	case commands.TabFirst:
-		if home.isCurrentTabFiltering() {
+	case commands.TabPrev, commands.TabNext, commands.TabFirst, commands.TabLast, commands.TabClose,
+		commands.PagePrev, commands.PageNext:
+		// These are printable keys: while text is typed they belong to the
+		// text field or the editor. [ and ] are free in the editor's Normal
+		// mode, so they still switch tabs there.
+		tabStep := command == commands.TabPrev || command == commands.TabNext
+		if home.isTextEntryFocused() && !(tabStep && editorInCommandMode()) {
 			return event
 		}
+	default:
+		return event
+	}
 
+	switch command {
+	case commands.TabPrev:
+		if home.TabbedPane.GetCurrentTab() != nil {
+			home.TabbedPane.SwitchToPreviousTab()
+			home.focusRightWrapper()
+			return nil
+		}
+	case commands.TabNext:
+		if home.TabbedPane.GetCurrentTab() != nil {
+			home.TabbedPane.SwitchToNextTab()
+			home.focusRightWrapper()
+			return nil
+		}
+	case commands.TabFirst:
 		home.TabbedPane.SwitchToFirstTab()
-		// home.focusTab(home.TabbedPane.SwitchToFirstTab())
+		home.focusRightWrapper()
 		return nil
 	case commands.TabLast:
-		if home.isCurrentTabFiltering() {
-			return event
-		}
-
 		home.TabbedPane.SwitchToLastTab()
-		// home.focusTab(home.TabbedPane.SwitchToLastTab())
+		home.focusRightWrapper()
 		return nil
 	case commands.TabClose:
-		tab = home.TabbedPane.GetCurrentTab()
+		if home.TabbedPane.GetCurrentTab() != nil {
+			home.TabbedPane.RemoveCurrentTab()
 
-		if tab != nil {
-			table := tab.Content.(*ResultsTable)
-
-			if !table.GetIsFiltering() && !table.GetIsEditing() {
-				home.TabbedPane.RemoveCurrentTab()
-
-				if home.TabbedPane.GetLength() == 0 {
-					home.focusLeftWrapper()
-					return nil
-				}
+			if home.TabbedPane.GetLength() == 0 {
+				home.focusLeftWrapper()
+				return nil
 			}
+
+			home.focusRightWrapper()
 		}
 	case commands.PagePrev:
-		if home.isCurrentTabFiltering() {
-			return event
-		}
-
-		tab = home.TabbedPane.GetCurrentTab()
+		tab := home.TabbedPane.GetCurrentTab()
 
 		if tab != nil {
 			table := tab.Content.(*ResultsTable)
@@ -569,11 +545,7 @@ func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKe
 		}
 
 	case commands.PageNext:
-		if home.isCurrentTabFiltering() {
-			return event
-		}
-
-		tab = home.TabbedPane.GetCurrentTab()
+		tab := home.TabbedPane.GetCurrentTab()
 
 		if tab != nil {
 			table := tab.Content.(*ResultsTable)
@@ -600,10 +572,17 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	}
 
 	command := app.Keymaps.Group(app.HomeGroup).Resolve(event)
+	if command == commands.Noop {
+		return event
+	}
+
+	if kind := home.focusKind(); kind != focusPlain && !homeAllowsWhileTyping(kind, command, event) {
+		return event
+	}
 
 	switch command {
 	case commands.MoveLeft:
-		if table != nil && !table.GetIsEditing() && !table.GetIsFiltering() && home.FocusedWrapper == focusedWrapperRight {
+		if table != nil && home.FocusedWrapper == focusedWrapperRight {
 			if !home.leftWrapperVisible {
 				home.toggleLeftWrapper()
 			}
@@ -611,24 +590,36 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 			home.focusLeftWrapper()
 		}
 	case commands.MoveRight:
-		if table != nil && !table.GetIsEditing() && !table.GetIsFiltering() && home.FocusedWrapper == focusedWrapperLeft {
+		if table != nil && home.FocusedWrapper == focusedWrapperLeft {
 			if home.leftWrapperVisible && !home.treePinned {
 				home.toggleLeftWrapper()
 			}
 
 			home.focusRightWrapper()
 		}
-	case commands.SwitchToEditorView:
+	case commands.SwitchToEditorView, commands.FocusEditor:
+		// From the tree, a table or view becomes a query that selects it.
+		if command == commands.FocusEditor && home.FocusedWrapper == focusedWrapperLeft {
+			if name, query := home.selectedObjectQuery(); query != "" {
+				home.openQueryTab(name, query)
+				break
+			}
+		}
+
+		// Ctrl-E starts a new editor, Ctrl-K and Ctrl-L go back to the one in use.
+		if command == commands.SwitchToEditorView {
+			home.openQueryTab(home.nextEditorName(), "")
+			break
+		}
+
 		home.createOrFocusEditorTab()
+	case commands.FocusResults:
+		home.focusResults()
 	case commands.SwitchToConnectionsView:
-		if (table != nil && !table.GetIsEditing() && !table.GetIsFiltering()) || table == nil {
-			mainPages.SwitchToPage(pageNameConnections)
-		}
+		mainPages.SwitchToPage(pageNameConnections)
 	case commands.Quit:
-		if tab == nil || (!table.GetIsEditing() && !table.GetIsFiltering()) {
-			showQuitConfirmation()
-			return nil
-		}
+		showQuitConfirmation()
+		return nil
 	case commands.Save:
 		if home.ReadOnly {
 			errorModal := tview.NewModal().
@@ -640,7 +631,7 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 			mainPages.AddPage(pageNameReadOnlyError, errorModal, true, true)
 			return event
 		}
-		if (len(home.ListOfDBChanges) > 0) && !table.GetIsEditing() {
+		if len(home.ListOfDBChanges) > 0 && (table == nil || !table.GetIsEditing()) {
 			queryPreviewModal := NewQueryPreviewModal(&home.ListOfDBChanges, home.DBDriver, func() {
 				changes := append([]models.DBDMLChange(nil), home.ListOfDBChanges...)
 				for _, change := range changes {
@@ -662,14 +653,10 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 			mainPages.AddPage(pageNameDMLPreview, queryPreviewModal, true, true)
 		}
 	case commands.HelpPopup:
-		if table != nil && (table.GetIsEditing() || table.GetIsFiltering()) {
-			return event
-		}
-
 		mainPages.AddPage(pageNameHelp, home.HelpModal, true, true)
 	case commands.SearchGlobal:
-		// Don't intercept Ctrl+P when the SQL editor is in insert mode
-		if table != nil && table.Editor != nil && app.App.GetFocus() == table.Editor && table.Editor.vimMode == VimModeInsert {
+		// Ctrl+P walks the completion popup of the editor while it is typed in
+		if editor, ok := app.App.GetFocus().(*SQLEditor); ok && editor.vimMode == VimModeInsert {
 			return event
 		}
 
@@ -677,7 +664,7 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 			home.toggleLeftWrapper()
 		}
 
-		if table != nil && !table.GetIsEditing() && !table.GetIsFiltering() && home.FocusedWrapper == focusedWrapperRight {
+		if home.FocusedWrapper == focusedWrapperRight && !home.isTextEntryFocused() {
 			home.focusLeftWrapper()
 		}
 
@@ -696,7 +683,7 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 		home.QueryHistoryModal.queryHistoryComponent.LoadHistory(home.ConnectionIdentifier)
 		return nil
 	case commands.ToggleTree:
-		if table != nil && !table.GetIsEditing() && !table.GetIsFiltering() {
+		if table != nil {
 			home.toggleLeftWrapper()
 			home.treePinned = home.leftWrapperVisible
 			return nil
@@ -704,7 +691,7 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 
 		return event
 	case commands.WidenTree, commands.NarrowTree:
-		if home.leftWrapperVisible && table != nil && !table.GetIsEditing() && !table.GetIsFiltering() {
+		if home.leftWrapperVisible && table != nil {
 			delta := treeResizeStep
 			if command == commands.NarrowTree {
 				delta = -treeResizeStep
@@ -719,8 +706,203 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	return event
 }
 
-func (home *Home) createOrFocusEditorTab() {
-	tab := home.TabbedPane.GetTabByName(tabNameEditor)
+// selectedObjectQuery builds "SELECT * FROM <object>" for the table or view that
+// is selected in the tree, with the name for its tab. Both are empty for
+// anything else.
+func (home *Home) selectedObjectQuery() (name, query string) {
+	node := home.Tree.GetCurrentNode()
+	if !isDataNode(node) {
+		return "", ""
+	}
+
+	data := home.Tree.GetTreeNodeData(node)
+	if data.Type != NodeTypeTable && data.Type != NodeTypeView {
+		return "", ""
+	}
+
+	reference := home.DBDriver.FormatReference(data.Name)
+	if data.Schema != "" {
+		reference = home.DBDriver.FormatReference(data.Schema) + "." + reference
+	}
+
+	return "SELECT " + data.Name, "SELECT * FROM " + reference + ";"
+}
+
+// openQueryTab opens a new SQL editor tab that holds the query. The tab opens
+// in Normal mode, so the query is read before it is run.
+func (home *Home) openQueryTab(name, query string) *ResultsTable {
+	table := home.newEditorTable()
+
+	home.TabbedPane.AppendTab(name, table, home.TabbedPane.NextAvailableReference(name))
+	table.SetIsFiltering(true)
+	table.Editor.SetText(query, true)
+
+	home.HelpStatus.SetStatusOnEditorView()
+	home.focusRightWrapper()
+	table.Editor.EnterNormalMode()
+
+	App.ForceDraw()
+
+	return table
+}
+
+// sidewaysScroll tells whether a mouse action scrolls to the side, and which
+// way. A touchpad sends the left and right wheel; for a mouse with a plain
+// wheel, Shift turns the up and down wheel into the same.
+func sidewaysScroll(action tview.MouseAction, modifiers tcell.ModMask) (right, sideways bool) {
+	switch action {
+	case tview.MouseScrollLeft:
+		return false, true
+	case tview.MouseScrollRight:
+		return true, true
+	case tview.MouseScrollUp:
+		return false, modifiers&tcell.ModShift != 0
+	case tview.MouseScrollDown:
+		return true, modifiers&tcell.ModShift != 0
+	}
+
+	return false, false
+}
+
+// scrollSideways moves what is under the pointer to the side: the text of the
+// SQL editor or the columns of the results. It reports whether there was
+// anything to move.
+func (home *Home) scrollSideways(x, y int, right bool) bool {
+	tab := home.TabbedPane.GetCurrentTab()
+	if tab == nil {
+		return false
+	}
+
+	table, ok := tab.Content.(*ResultsTable)
+	if !ok {
+		return false
+	}
+
+	step := -1
+	if right {
+		step = 1
+	}
+
+	if table.Editor != nil && pointInside(table.Editor, x, y) {
+		table.Editor.scrollSideways(step * editorSideStep)
+		return true
+	}
+
+	if pointInside(table, x, y) {
+		table.scrollColumns(step)
+		return true
+	}
+
+	return false
+}
+
+// pointInside reports whether the cell (x, y) of the screen is in the primitive.
+func pointInside(p tview.Primitive, x, y int) bool {
+	rx, ry, rw, rh := p.GetRect()
+	return x >= rx && x < rx+rw && y >= ry && y < ry+rh
+}
+
+// focusPaneAt gives focus to the pane that was clicked, so the highlight, the
+// hints and the keys follow the mouse.
+func (home *Home) focusPaneAt(x, y int) {
+	inside := func(p tview.Primitive) bool {
+		return pointInside(p, x, y)
+	}
+
+	focus := app.App.GetFocus()
+
+	if home.leftWrapperVisible && inside(home.LeftWrapper) {
+		if focus != home.Tree && focus != home.Tree.Filter {
+			home.focusLeftWrapper()
+		}
+		return
+	}
+
+	tab := home.TabbedPane.GetCurrentTab()
+	if tab == nil {
+		return
+	}
+
+	table, ok := tab.Content.(*ResultsTable)
+	if !ok {
+		return
+	}
+
+	switch {
+	case table.Editor != nil && inside(table.Editor):
+		if focus != table.Editor {
+			table.SetIsFiltering(true)
+			home.focusRightWrapper()
+		}
+	case inside(table):
+		if focus != table {
+			home.focusResults()
+		}
+	}
+}
+
+// focusResults moves focus to the results of the current tab. From the SQL
+// editor it keeps the editor's mode and text, so Ctrl-K comes back to them.
+func (home *Home) focusResults() {
+	tab := home.TabbedPane.GetCurrentTab()
+	if tab == nil {
+		return
+	}
+
+	table, ok := tab.Content.(*ResultsTable)
+	if !ok {
+		return
+	}
+
+	if table.Editor != nil {
+		table.Editor.SetBlur()
+	}
+	table.SetIsFiltering(false)
+
+	if home.leftWrapperVisible && !home.treePinned && home.FocusedWrapper == focusedWrapperLeft {
+		home.toggleLeftWrapper()
+	}
+
+	home.focusRightWrapper()
+}
+
+// findEditorTab is the editor tab to go back to: the current one when it is an
+// editor, else the one used last, else the first there is.
+func (home *Home) findEditorTab() *Tab {
+	isEditor := func(tab *Tab) bool {
+		table, ok := tab.Content.(*ResultsTable)
+		return ok && table.Editor != nil
+	}
+
+	if tab := home.TabbedPane.GetCurrentTab(); tab != nil && isEditor(tab) {
+		return tab
+	}
+
+	if home.lastEditor != nil && home.TabbedPane.Contains(home.lastEditor) {
+		return home.lastEditor
+	}
+
+	for tab := home.TabbedPane.state.FirstTab; tab != nil; tab = tab.NextTab {
+		if isEditor(tab) {
+			return tab
+		}
+	}
+
+	return nil
+}
+
+// nextEditorName is "Editor", or "Editor 2", "Editor 3" ... when that is taken.
+func (home *Home) nextEditorName() string {
+	name := tabNameEditor
+	for number := 2; home.TabbedPane.GetTabByName(name) != nil; number++ {
+		name = fmt.Sprintf("%s %d", tabNameEditor, number)
+	}
+
+	return name
+}
+
+// editorDatabaseName is the database a new editor starts in.
+func (home *Home) editorDatabaseName() string {
 	dbName := home.Tree.GetSelectedDatabase()
 
 	// Fallback: extract database name from connection URL
@@ -728,8 +910,38 @@ func (home *Home) createOrFocusEditorTab() {
 		dbName = extractDatabaseName(home.ConnectionURL)
 	}
 
+	return dbName
+}
+
+// newEditorTable makes the results table of a SQL editor tab. It is not in a
+// tab yet.
+func (home *Home) newEditorTable() *ResultsTable {
+	dbName := home.editorDatabaseName()
+
+	tableWithEditor := NewResultsTable(&home.ListOfDBChanges, home.Tree, home.DBDriver, home, home.ConnectionIdentifier, home.ConnectionURL, home.ReadOnly)
+	// Set database name before WithEditor so the table is ready for schema loading
+	if dbName != "" {
+		tableWithEditor.SetDatabaseName(dbName)
+	}
+	tableWithEditor = tableWithEditor.WithEditor()
+
+	// Kick off schema loading for autocomplete (async, non-blocking)
+	if dbName != "" && tableWithEditor.DBDriver != nil {
+		go tableWithEditor.loadEditorSchema()
+	}
+
+	return tableWithEditor
+}
+
+func (home *Home) createOrFocusEditorTab() {
+	// The editor opens in Normal mode, unless it is the widget being typed in.
+	_, editorFocused := app.App.GetFocus().(*SQLEditor)
+
+	tab := home.findEditorTab()
+	dbName := home.editorDatabaseName()
+
 	if tab != nil {
-		home.TabbedPane.SwitchToTabByName(tabNameEditor)
+		home.TabbedPane.SetCurrentTab(tab)
 		table := tab.Content.(*ResultsTable)
 		table.SetIsFiltering(true)
 		// Refresh schema from current database context
@@ -738,25 +950,21 @@ func (home *Home) createOrFocusEditorTab() {
 			go table.loadEditorSchema()
 		}
 	} else {
-		tableWithEditor := NewResultsTable(&home.ListOfDBChanges, home.Tree, home.DBDriver, home, home.ConnectionIdentifier, home.ConnectionURL, home.ReadOnly)
-		// Set database name before WithEditor so the table is ready for schema loading
-		if dbName != "" {
-			tableWithEditor.SetDatabaseName(dbName)
-		}
-		tableWithEditor = tableWithEditor.WithEditor()
+		tableWithEditor := home.newEditorTable()
 
-		// Kick off schema loading for autocomplete (async, non-blocking)
-		if dbName != "" && tableWithEditor.DBDriver != nil {
-			go tableWithEditor.loadEditorSchema()
-		}
-
-		home.TabbedPane.AppendTab(tabNameEditor, tableWithEditor, tabNameEditor)
+		home.TabbedPane.AppendTab(tabNameEditor, tableWithEditor, home.TabbedPane.NextAvailableReference(tabNameEditor))
 		tableWithEditor.SetIsFiltering(true)
-		home.TabbedPane.GetCurrentTab()
 	}
 
 	home.HelpStatus.SetStatusOnEditorView()
 	home.focusRightWrapper()
+
+	if editorTab := home.TabbedPane.GetCurrentTab(); editorTab != nil && !editorFocused {
+		if table, ok := editorTab.Content.(*ResultsTable); ok && table.Editor != nil {
+			table.Editor.EnterNormalMode()
+		}
+	}
+
 	App.ForceDraw()
 }
 

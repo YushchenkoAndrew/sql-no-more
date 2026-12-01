@@ -64,8 +64,10 @@ var Keymaps = KeymapSystem{
 	},
 	Groups: map[string]Map{
 		HomeGroup: {
-			Bind{Key: Key{Char: 'L'}, Cmd: cmd.MoveRight, Description: "Focus table"},
-			Bind{Key: Key{Char: 'H'}, Cmd: cmd.MoveLeft, Description: "Focus tree"},
+			Bind{Key: Key{Code: tcell.KeyCtrlH}, Cmd: cmd.MoveLeft, Description: "Focus tree"},
+			Bind{Key: Key{Code: tcell.KeyCtrlL}, Cmd: cmd.FocusEditor, Description: "Focus SQL editor"},
+			Bind{Key: Key{Code: tcell.KeyCtrlK}, Cmd: cmd.FocusEditor, Description: "Focus SQL editor"},
+			Bind{Key: Key{Code: tcell.KeyCtrlJ}, Cmd: cmd.FocusResults, Description: "Focus results"},
 			Bind{Key: Key{Code: tcell.KeyCtrlE}, Cmd: cmd.SwitchToEditorView, Description: "Open SQL editor"},
 			Bind{Key: Key{Code: tcell.KeyCtrlS}, Cmd: cmd.Save, Description: "Execute pending changes"},
 			Bind{Key: Key{Char: 'q'}, Cmd: cmd.Quit, Description: "Quit"},
@@ -73,6 +75,7 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: '?'}, Cmd: cmd.HelpPopup, Description: "Help"},
 			Bind{Key: Key{Code: tcell.KeyCtrlP}, Cmd: cmd.SearchGlobal, Description: "Global search"},
 			Bind{Key: Key{Code: tcell.KeyCtrlUnderscore}, Cmd: cmd.ToggleQueryHistory, Description: "Toggle query history modal"},
+			Bind{Key: Key{Code: tcell.KeyF4}, Cmd: cmd.ToggleQueryHistory, Description: "Toggle query history modal (works in the SQL editor too)"},
 			Bind{Key: Key{Char: 'T'}, Cmd: cmd.ToggleTree, Description: "Toggle file tree"},
 			Bind{Key: Key{Char: '+'}, Cmd: cmd.WidenTree, Description: "Widen tree"},
 			Bind{Key: Key{Char: '='}, Cmd: cmd.WidenTree, Description: "Widen tree"},
@@ -90,6 +93,12 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'g'}, Cmd: cmd.GotoTop, Description: "Go to top"},
 			Bind{Key: Key{Char: 'G'}, Cmd: cmd.GotoBottom, Description: "Go to bottom"},
 			Bind{Key: Key{Code: tcell.KeyEnter}, Cmd: cmd.Execute, Description: "Open"},
+			Bind{Key: Key{Char: 'l'}, Cmd: cmd.ExpandNode, Description: "Expand node, open a table"},
+			Bind{Key: Key{Char: 'L'}, Cmd: cmd.ExpandNode, Description: "Expand node, open a table"},
+			Bind{Key: Key{Code: tcell.KeyRight}, Cmd: cmd.ExpandNode, Description: "Expand node, open a table"},
+			Bind{Key: Key{Char: 'h'}, Cmd: cmd.CollapseNode, Description: "Collapse node"},
+			Bind{Key: Key{Char: 'H'}, Cmd: cmd.CollapseNode, Description: "Collapse node"},
+			Bind{Key: Key{Code: tcell.KeyLeft}, Cmd: cmd.CollapseNode, Description: "Collapse node"},
 			Bind{Key: Key{Char: 'j'}, Cmd: cmd.MoveDown, Description: "Go down"},
 			Bind{Key: Key{Code: tcell.KeyDown}, Cmd: cmd.MoveDown, Description: "Go down"},
 			Bind{Key: Key{Code: tcell.KeyCtrlU}, Cmd: cmd.PagePrev, Description: "Go page up"},
@@ -110,17 +119,23 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Code: tcell.KeyEnter}, Cmd: cmd.CommitTreeFilter, Description: "Commit tree filter search"},
 		},
 		TableGroup: {
-			Bind{Key: Key{Char: 'V'}, Cmd: cmd.ColumnVisibility, Description: "Choose visible columns (saved per table)"},
-			Bind{Key: Key{Char: '/'}, Cmd: cmd.Search, Description: "Search"},
-			Bind{Key: Key{Char: 'c'}, Cmd: cmd.Edit, Description: "Change cell"},
-			Bind{Key: Key{Char: 'd'}, Cmd: cmd.Delete, Description: "Delete row"},
+			Bind{Key: Key{Code: tcell.KeyCtrlV}, Cmd: cmd.ColumnVisibility, Description: "Choose visible columns (saved per table)"},
+			Bind{Key: Key{Char: '/'}, Cmd: cmd.Search, Description: "Search the results (the WHERE filter of a table)"},
+			Bind{Key: Key{Char: 'n'}, Cmd: cmd.NextFoundNode, Description: "Go to the next search match"},
+			Bind{Key: Key{Char: 'N'}, Cmd: cmd.PreviousFoundNode, Description: "Go to the previous search match"},
+			Bind{Key: Key{Char: 'c'}, Cmd: cmd.UpdateQuery, Description: "Open a new tab with an UPDATE query for the cell (or the selected cells)"},
+			Bind{Key: Key{Char: 'i'}, Cmd: cmd.Edit, Description: "Change cell in place"},
+			Bind{Key: Key{Code: tcell.KeyCtrlA}, Cmd: cmd.Analyze, Description: "Open a new tab that runs EXPLAIN ANALYZE on the query"},
+			Bind{Key: Key{Char: 'd'}, Cmd: cmd.DeleteQuery, Description: "Open a new tab with a DELETE query for the row (or the marked rows)"},
+			Bind{Key: Key{Char: 'D'}, Cmd: cmd.Delete, Description: "Mark the row as deleted (Ctrl-S applies)"},
 			Bind{Key: Key{Char: 'w'}, Cmd: cmd.GotoNext, Description: "Go to next cell"},
 			Bind{Key: Key{Char: 'b'}, Cmd: cmd.GotoPrev, Description: "Go to previous cell"},
 			Bind{Key: Key{Char: '$'}, Cmd: cmd.GotoEnd, Description: "Go to last cell"},
 			Bind{Key: Key{Char: '0'}, Cmd: cmd.GotoStart, Description: "Go to first cell"},
 			Bind{Key: Key{Char: 'y'}, Cmd: cmd.Copy, Description: "Copy cell value to clipboard (or marked rows if any)"},
 			Bind{Key: Key{Char: 'Y'}, Cmd: cmd.CopyRowsAs, Description: "Copy marked rows (or current row) as SQL, Markdown, JSON, CSV"},
-			Bind{Key: Key{Char: 'v'}, Cmd: cmd.RowRange, Description: "Select a live row range; Esc cancels"},
+			Bind{Key: Key{Char: 'v'}, Cmd: cmd.ColumnRange, Description: "Select cells sideways in the row; Esc cancels"},
+			Bind{Key: Key{Char: 'V'}, Cmd: cmd.RowRange, Description: "Select a live row range downwards; Esc cancels"},
 			Bind{Key: Key{Char: ' '}, Cmd: cmd.RowSelect, Description: "Toggle row or commit visual range"},
 			Bind{Key: Key{Char: 'o'}, Cmd: cmd.AppendNewRow, Description: "Append new row"},
 			Bind{Key: Key{Char: 'O'}, Cmd: cmd.DuplicateRow, Description: "Duplicate row"},
@@ -159,6 +174,9 @@ var Keymaps = KeymapSystem{
 		},
 		EditorGroup: {
 			Bind{Key: Key{Code: tcell.KeyCtrlR}, Cmd: cmd.Execute, Description: "Execute query"},
+			Bind{Key: Key{Code: tcell.KeyF5}, Cmd: cmd.Execute, Description: "Execute query"},
+			Bind{Key: Key{Code: tcell.KeyCtrlJ}, Cmd: cmd.Execute, Description: "Execute query (Ctrl-Enter, in terminals that send it as Ctrl-J)"},
+			Bind{Key: Key{Code: tcell.KeyCtrlA}, Cmd: cmd.Analyze, Description: "Open a new tab that runs EXPLAIN ANALYZE on a copy of the query"},
 			Bind{Key: Key{Code: tcell.KeyEscape}, Cmd: cmd.CancelQuery, Description: "Cancel active query; otherwise unfocus editor"},
 			Bind{Key: Key{Code: tcell.KeyCtrlSpace}, Cmd: cmd.OpenInExternalEditor, Description: "Open in external editor"},
 		},
@@ -188,6 +206,7 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'y'}, Cmd: cmd.Copy, Description: "Copy query to clipboard"},
 			Bind{Key: Key{Char: '/'}, Cmd: cmd.Search, Description: "Search"},
 			Bind{Key: Key{Code: tcell.KeyCtrlUnderscore}, Cmd: cmd.ToggleQueryHistory, Description: "Toggle query history modal"},
+			Bind{Key: Key{Code: tcell.KeyF4}, Cmd: cmd.ToggleQueryHistory, Description: "Toggle query history modal"},
 			Bind{Key: Key{Char: '['}, Cmd: cmd.TabPrev, Description: "Switch to previous tab"},
 			Bind{Key: Key{Char: ']'}, Cmd: cmd.TabNext, Description: "Switch to next tab"},
 		},
@@ -200,25 +219,8 @@ var Keymaps = KeymapSystem{
 	},
 }
 
-var keyNameToCode = func() map[string]tcell.Key {
-	keys := make(map[string]tcell.Key, len(tcell.KeyNames))
-	for code, name := range tcell.KeyNames {
-		keys[name] = code
-	}
-	return keys
-}()
-
 func parseKeyString(s string) (Key, error) {
-	runes := []rune(s)
-	if len(runes) == 1 {
-		return Key{Char: runes[0]}, nil
-	}
-
-	if code, ok := keyNameToCode[s]; ok {
-		return Key{Code: code}, nil
-	}
-
-	return Key{}, fmt.Errorf("unknown key: %s", s)
+	return keymap.Parse(s)
 }
 
 func setBindings(bindings map[string]string, group Map, groupName string) (Map, error) {

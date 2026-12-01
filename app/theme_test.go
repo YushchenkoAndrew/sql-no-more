@@ -30,6 +30,7 @@ func TestDefaultThemeMatchesOriginalColors(t *testing.T) {
 			ContrastSecondaryTextColor:  tcell.ColorBlack,
 		},
 		SidebarTitleBorderColor: tcell.GetColor("#666A7E"),
+		ActiveBorderColor:       tcell.ColorDefault.TrueColor(),
 		ErrorColor:              tcell.ColorRed,
 		ReadOnlyColor:           tcell.ColorLightBlue,
 
@@ -65,7 +66,7 @@ func TestDefaultThemeMatchesOriginalColors(t *testing.T) {
 		JSONNumberColor:  tcell.GetColor("#83a598"),
 	}
 
-	got, err := NewTheme(ThemeConfig{})
+	got, err := NewTheme(ThemeConfig{Preset: "default"})
 	if err != nil {
 		t.Fatalf("NewTheme() error = %v", err)
 	}
@@ -333,5 +334,20 @@ func TestThemeNotWrittenWhenUnset(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "theme") {
 		t.Errorf("encoded config contains a theme section:\n%s", buf.String())
+	}
+}
+
+func TestThemeTransparentLeavesTheBackgroundUnpainted(t *testing.T) {
+	theme, err := NewTheme(ThemeConfig{Preset: "sqlit", Transparent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if theme.PrimitiveBackgroundColor != tcell.ColorDefault {
+		t.Fatalf("background = %v, want the terminal's own", theme.PrimitiveBackgroundColor)
+	}
+
+	if theme.ContrastBackgroundColor == tcell.ColorDefault {
+		t.Fatal("the contrast background must keep its color")
 	}
 }

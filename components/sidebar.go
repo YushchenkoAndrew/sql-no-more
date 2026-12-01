@@ -29,6 +29,7 @@ type Sidebar struct {
 	FieldParameters []*SidebarFieldParameters
 	subscribers     []chan models.StateChange
 	ReadOnly        bool
+	editing         bool // a field takes typed text; set and cleared by the styles below
 }
 
 func NewSidebar(dbProvider string, readOnly bool) *Sidebar {
@@ -195,7 +196,15 @@ func (sidebar *Sidebar) FocusField(index int) {
 	App.SetFocus(sidebar.Flex.GetItem(index))
 }
 
+// IsEditing reports whether a field takes typed text right now. The fields are
+// text areas that hold focus while they are only browsed, so the focused widget
+// alone does not tell. Unlike the editing event, this is set before the next key.
+func (sidebar *Sidebar) IsEditing() bool {
+	return sidebar.editing
+}
+
 func (sidebar *Sidebar) Clear() {
+	sidebar.editing = false
 	sidebar.FieldParameters = make([]*SidebarFieldParameters, 0)
 	sidebar.Flex.Clear()
 }
@@ -313,6 +322,7 @@ func (sidebar *Sidebar) inputCapture(event *tcell.EventKey) *tcell.EventKey {
 }
 
 func (sidebar *Sidebar) SetEditingStyles(item *tview.TextArea) {
+	sidebar.editing = true
 	item.SetBackgroundColor(app.Styles.SecondaryTextColor)
 	item.SetTextStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
 	item.SetTitleColor(app.Styles.ContrastSecondaryTextColor)
@@ -323,6 +333,7 @@ func (sidebar *Sidebar) SetEditingStyles(item *tview.TextArea) {
 }
 
 func (sidebar *Sidebar) SetDisabledStyles(item *tview.TextArea) {
+	sidebar.editing = false
 	item.SetBackgroundColor(app.Styles.PrimitiveBackgroundColor)
 	item.SetTextStyle(tcell.StyleDefault.Background(app.Styles.PrimitiveBackgroundColor).Foreground(tview.Styles.SecondaryTextColor))
 	item.SetTitleColor(app.Styles.PrimaryTextColor)
@@ -333,6 +344,7 @@ func (sidebar *Sidebar) SetDisabledStyles(item *tview.TextArea) {
 }
 
 func (sidebar *Sidebar) SetEditedStyles(item *tview.TextArea) {
+	sidebar.editing = false
 	item.SetBackgroundColor(app.Styles.TableChangeColor)
 	item.SetTextStyle(tcell.StyleDefault.Background(app.Styles.TableChangeColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
 	item.SetTitleColor(app.Styles.ContrastSecondaryTextColor)

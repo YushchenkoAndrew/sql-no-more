@@ -48,7 +48,7 @@ func (table *ResultsTable) showCopyRowsAs(current int) {
 	list := tview.NewList().ShowSecondaryText(false)
 	list.SetBorder(true).SetTitle(" Copy rows as ")
 	list.SetBackgroundColor(app.Styles.PrimitiveBackgroundColor)
-	list.SetBorderColor(app.Styles.PrimaryTextColor)
+	list.SetBorderColor(app.Styles.ActiveBorderColor)
 	closePicker := func() {
 		table.Page.RemovePage(pageNameCopyRowsAs)
 		App.SetFocus(table.Table)

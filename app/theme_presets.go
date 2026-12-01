@@ -3,7 +3,10 @@ package app
 // ThemePresets are the built-in themes selectable with [theme] Preset.
 // Keys are the ones accepted in [theme.Colors].
 //
-// "default" is the original lazysql look and uses the terminal's own
+// "sqlit" is the default: a dark blue-gray palette with a sage green border
+// on the focused pane. "lazygit" keeps the terminal's own background and
+// uses a green border on the focused pane. "default" is the
+// original lazysql look and uses the terminal's own
 // background. "light" is meant for light terminal backgrounds. The others
 // use the official palettes of their color schemes and paint their own
 // background; the pending-change backgrounds of the results table are the
@@ -17,6 +20,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "white",
 		"Graphics":               "gray",
 		"PrimaryText":            "default",
+		"ActiveBorder":           "default",
 		"SecondaryText":          "yellow",
 		"TertiaryText":           "green",
 		"InverseText":            "white",
@@ -32,6 +36,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "steelblue",
 
 		"EditorSelection":           "darkcyan",
+		"EditorCursorLine":          "default",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "darkslategray",
 		"EditorStatusBarText":       "white",
 
@@ -60,6 +66,108 @@ var ThemePresets = map[string]map[string]string{
 
 	// GitHub-inspired light palette. It paints its own background so it remains
 	// light regardless of the user's terminal color scheme.
+	"sqlit": {
+		"PrimitiveBackground":    "#1A1B26",
+		"ContrastBackground":     "#24283B",
+		"MoreContrastBackground": "#414868",
+		"Border":                 "#414868",
+		"Title":                  "#A9B1D6",
+		"Graphics":               "#414868",
+		"PrimaryText":            "#A9B1D6",
+		"ActiveBorder":           "#97CB93",
+		"SecondaryText":          "#6D8DC4",
+		"TertiaryText":           "#7FA1DE",
+		"InverseText":            "#414868",
+		"ContrastSecondaryText":  "#1A1B26",
+
+		"SidebarTitleBorder": "#414868",
+		"Error":              "#BE728C",
+		"ReadOnly":           "#F59E0B",
+
+		"TableChange": "#5C421E",
+		"TableInsert": "#285541",
+		"TableDelete": "#4B3545",
+		"TableMarked": "#2F3B4A",
+
+		"EditorSelection":           "#414868",
+		"EditorCursorLine":          "#24283B",
+		"EditorCursor":              "#D8C499",
+		"EditorStatusBarBackground": "#24283B",
+		"EditorStatusBarText":       "#A9B1D6",
+
+		"AutocompleteBackground":  "#24283B",
+		"AutocompleteText":        "#A9B1D6",
+		"AutocompleteSelected":    "#414868",
+		"AutocompleteDescription": "#7A82A8",
+		"AutocompleteSeparator":   "#414868",
+
+		"SQLKeyword":   "#C586C0",
+		"SQLString":    "#CE9178",
+		"SQLNumber":    "#B5CEA8",
+		"SQLComment":   "#6A9955",
+		"SQLFunction":  "#EFCB43",
+		"SQLOperator":  "#A9B1D6",
+		"SQLType":      "#4EC9B0",
+		"SQLBoolean":   "#569CD6",
+		"SQLParameter": "#9CDCFE",
+
+		"JSONKey":     "#7DCFFF",
+		"JSONString":  "#9ECE6A",
+		"JSONBoolean": "#BB9AF7",
+		"JSONNull":    "#565F89",
+		"JSONNumber":  "#FF9E64",
+	},
+	"lazygit": {
+		"PrimitiveBackground":    "default",
+		"ContrastBackground":     "#1F4E9E",
+		"MoreContrastBackground": "green",
+		"Border":                 "default",
+		"Title":                  "default",
+		"Graphics":               "gray",
+		"PrimaryText":            "default",
+		"ActiveBorder":           "green",
+		"SecondaryText":          "#2563C9",
+		"TertiaryText":           "cyan",
+		"InverseText":            "gray",
+		"ContrastSecondaryText":  "white",
+
+		"SidebarTitleBorder": "gray",
+		"Error":              "red",
+		"ReadOnly":           "yellow",
+
+		"TableChange": "#8A5A00",
+		"TableInsert": "#1E6B3A",
+		"TableDelete": "#8B2323",
+		"TableMarked": "#2563C9",
+
+		"EditorSelection":           "#2563C9",
+		"EditorCursorLine":          "default",
+		"EditorCursor":              "default",
+		"EditorStatusBarBackground": "default",
+		"EditorStatusBarText":       "default",
+
+		"AutocompleteBackground":  "#262B33",
+		"AutocompleteText":        "white",
+		"AutocompleteSelected":    "#2563C9",
+		"AutocompleteDescription": "lightgray",
+		"AutocompleteSeparator":   "gray",
+
+		"SQLKeyword":   "dodgerblue",
+		"SQLString":    "orange",
+		"SQLNumber":    "limegreen",
+		"SQLComment":   "gray",
+		"SQLFunction":  "mediumpurple",
+		"SQLOperator":  "darkorange",
+		"SQLType":      "darkcyan",
+		"SQLBoolean":   "orangered",
+		"SQLParameter": "gold",
+
+		"JSONKey":     "#73B5AE",
+		"JSONString":  "#3BC285",
+		"JSONBoolean": "#D3869B",
+		"JSONNull":    "#458588",
+		"JSONNumber":  "#83A598",
+	},
 	"light": {
 		"PrimitiveBackground":    "#FFFFFF",
 		"ContrastBackground":     "#F6F8FA",
@@ -68,6 +176,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#24292F",
 		"Graphics":               "#57606A",
 		"PrimaryText":            "#24292F",
+		"ActiveBorder":           "#24292F",
 		"SecondaryText":          "#0969DA",
 		"TertiaryText":           "#1A7F37",
 		"InverseText":            "#57606A",
@@ -83,6 +192,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#B6E3FF",
 
 		"EditorSelection":           "#ADD6FF",
+		"EditorCursorLine":          "#FFFFFF",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#D0D7DE",
 		"EditorStatusBarText":       "#24292F",
 
@@ -118,6 +229,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#F8F8F2",
 		"Graphics":               "#6272A4",
 		"PrimaryText":            "#F8F8F2",
+		"ActiveBorder":           "#F8F8F2",
 		"SecondaryText":          "#F1FA8C",
 		"TertiaryText":           "#50FA7B",
 		"InverseText":            "#F8F8F2",
@@ -133,6 +245,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#6272A4",
 
 		"EditorSelection":           "#44475A",
+		"EditorCursorLine":          "#282A36",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#44475A",
 		"EditorStatusBarText":       "#F8F8F2",
 
@@ -168,6 +282,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#EBDBB2",
 		"Graphics":               "#928374",
 		"PrimaryText":            "#EBDBB2",
+		"ActiveBorder":           "#EBDBB2",
 		"SecondaryText":          "#FABD2F",
 		"TertiaryText":           "#B8BB26",
 		"InverseText":            "#FBF1C7",
@@ -183,6 +298,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#458588",
 
 		"EditorSelection":           "#504945",
+		"EditorCursorLine":          "#282828",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#3C3836",
 		"EditorStatusBarText":       "#EBDBB2",
 
@@ -218,6 +335,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#586E75",
 		"Graphics":               "#93A1A1",
 		"PrimaryText":            "#657B83",
+		"ActiveBorder":           "#657B83",
 		"SecondaryText":          "#B58900",
 		"TertiaryText":           "#859900",
 		"InverseText":            "#586E75",
@@ -233,6 +351,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#BCD6DE",
 
 		"EditorSelection":           "#EEE8D5",
+		"EditorCursorLine":          "#FDF6E3",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#EEE8D5",
 		"EditorStatusBarText":       "#586E75",
 
@@ -268,6 +388,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#ECEFF4",
 		"Graphics":               "#4C566A",
 		"PrimaryText":            "#D8DEE9",
+		"ActiveBorder":           "#D8DEE9",
 		"SecondaryText":          "#88C0D0",
 		"TertiaryText":           "#A3BE8C",
 		"InverseText":            "#ECEFF4",
@@ -283,6 +404,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#5E81AC",
 
 		"EditorSelection":           "#434C5E",
+		"EditorCursorLine":          "#2E3440",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#3B4252",
 		"EditorStatusBarText":       "#D8DEE9",
 
@@ -318,6 +441,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#C0CAF5",
 		"Graphics":               "#565F89",
 		"PrimaryText":            "#C0CAF5",
+		"ActiveBorder":           "#C0CAF5",
 		"SecondaryText":          "#7AA2F7",
 		"TertiaryText":           "#9ECE6A",
 		"InverseText":            "#A9B1D6",
@@ -333,6 +457,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#364A73",
 
 		"EditorSelection":           "#33467C",
+		"EditorCursorLine":          "#1A1B26",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#24283B",
 		"EditorStatusBarText":       "#C0CAF5",
 
@@ -368,6 +494,7 @@ var ThemePresets = map[string]map[string]string{
 		"Title":                  "#F5C2E7",
 		"Graphics":               "#6C7086",
 		"PrimaryText":            "#CDD6F4",
+		"ActiveBorder":           "#CDD6F4",
 		"SecondaryText":          "#CBA6F7",
 		"TertiaryText":           "#A6E3A1",
 		"InverseText":            "#BAC2DE",
@@ -383,6 +510,8 @@ var ThemePresets = map[string]map[string]string{
 		"TableMarked": "#574F73",
 
 		"EditorSelection":           "#45475A",
+		"EditorCursorLine":          "#1E1E2E",
+		"EditorCursor":              "default",
 		"EditorStatusBarBackground": "#313244",
 		"EditorStatusBarText":       "#CDD6F4",
 

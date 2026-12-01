@@ -121,7 +121,7 @@ func NewReferencingTablesList(entries []referencingTableEntry, useSchemas bool, 
 	}
 
 	rtl.Table.SetBorder(true)
-	rtl.Table.SetBorderColor(app.Styles.PrimaryTextColor)
+	rtl.Table.SetBorderColor(app.Styles.ActiveBorderColor)
 	rtl.Table.SetTitleColor(app.Styles.SecondaryTextColor)
 	rtl.Table.SetTitleAlign(tview.AlignLeft)
 	rtl.Table.SetSelectable(true, false)

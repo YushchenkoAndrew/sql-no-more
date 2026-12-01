@@ -3,6 +3,7 @@ package components
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -160,10 +161,10 @@ func (table *ResultsTable) refreshColumnVisibility() {
 	table.Select(row, column)
 
 	if table.Pagination != nil {
-		shortcut := "V"
+		shortcut := "Ctrl-V"
 		for _, bind := range app.Keymaps.Group(app.TableGroup) {
 			if bind.Cmd == commands.ColumnVisibility {
-				shortcut = bind.Key.String()
+				shortcut = strings.Trim(bind.Key.String(), "<>")
 				break
 			}
 		}

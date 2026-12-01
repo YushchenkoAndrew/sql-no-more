@@ -122,6 +122,7 @@ func (r *runtimeThemeRenderer) recolor(screen tcell.Screen) {
 // the same source color.
 func themeForegrounds(theme *Theme) []tcell.Color {
 	return []tcell.Color{
+		theme.ActiveBorderColor,
 		theme.GraphicsColor,
 		theme.BorderColor,
 		theme.TitleColor,

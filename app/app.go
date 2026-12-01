@@ -35,6 +35,10 @@ type Application struct {
 
 	onThemePickerRequestMu sync.RWMutex
 	onThemePickerRequest   func()
+
+	// keyTty is the terminal that reports Ctrl-Enter; nil when the terminal
+	// is the plain one of tview.
+	keyTty *keyTty
 }
 
 func init() {
@@ -50,7 +54,8 @@ func init() {
 	App.register()
 	App.EnableMouse(true)
 	App.EnablePaste(true)
-	App.SetAfterDrawFunc(themeRenderer.recolor)
+	App.SetAfterDrawFunc(afterDraw)
+	applyBorders()
 
 	// Start with the default theme; LoadConfig applies the configured one.
 	if err := ApplyTheme(ThemeConfig{}); err != nil {
@@ -65,6 +70,10 @@ func (a *Application) Context() context.Context {
 
 // Config returns the application configuration.
 func (a *Application) Config() *models.AppConfig {
+	if a.config == nil || a.config.AppConfig == nil {
+		return defaultConfig().AppConfig
+	}
+
 	return a.config.AppConfig
 }
 
@@ -107,7 +116,19 @@ func (a *Application) Register() func() {
 func (a *Application) Run(root *tview.Pages, configFile string) error {
 	a.SetRoot(root, true)
 	a.config.ConfigFile = configFile
+	a.useExtendedKeys()
 	return a.Application.Run()
+}
+
+// Suspend leaves terminal mode for f, like tview does. The extended keys are
+// given back first, while the alternate screen is still shown, and asked for
+// again with the next frame.
+func (a *Application) Suspend(f func()) bool {
+	if a.keyTty != nil {
+		a.keyTty.disengage()
+	}
+
+	return a.Application.Suspend(f)
 }
 
 // Stop cancels the application context, waits for all
@@ -115,6 +136,11 @@ func (a *Application) Run(root *tview.Pages, configFile string) error {
 func (a *Application) Stop() {
 	a.cancelFn()
 	a.waitGroup.Wait()
+
+	if a.keyTty != nil {
+		a.keyTty.disengage()
+	}
+
 	a.Application.Stop()
 }
 
@@ -172,9 +198,14 @@ func (a *Application) register() {
 	// trigger a graceful shutdown instead of closing the app
 	// immediately without waiting for tasks to finish.
 	a.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		markKeyArrived()
+		logKey(event)
+
 		if event.Key() == tcell.KeyCtrlC {
-			// We're already on the UI event loop here; queuing an update can deadlock.
-			requestQuit()
+			// Ctrl-C leaves at once, without asking. Stop waits for the
+			// running tasks, which may be waiting for this very event loop,
+			// so it must not run on it.
+			go a.Stop()
 			return nil
 		}
 		if Keymaps.Resolve(event) == commands.CheckForUpdates {

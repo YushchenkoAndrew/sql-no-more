@@ -25,6 +25,7 @@ type AppConfig struct {
 	TreeWidth                    int
 	JSONViewerWordWrap           bool
 	EnterOpensJSONViewer         bool
+	EnterRunsQuery               bool
 	ConfirmOnQuit                bool
 	MaxOpenConnections           int `toml:"max_open_connections"`
 	MaxIdleConnections           int `toml:"max_idle_connections"`

@@ -26,7 +26,7 @@ func NewResultsFilter() *ResultsTableFilter {
 	}
 	recordsFilter.SetBorder(true)
 	recordsFilter.SetDirection(tview.FlexRowCSS)
-	recordsFilter.SetTitleAlign(tview.AlignCenter)
+	recordsFilter.SetTitleAlign(tview.AlignLeft)
 	recordsFilter.SetBorderPadding(0, 0, 1, 1)
 
 	recordsFilter.Label.SetTextColor(app.Styles.TertiaryTextColor)
@@ -123,7 +123,7 @@ func (filter *ResultsTableFilter) Highlight() {
 }
 
 func (filter *ResultsTableFilter) HighlightLocal() {
-	filter.SetBorderColor(app.Styles.PrimaryTextColor)
+	filter.SetBorderColor(app.Styles.ActiveBorderColor)
 	filter.Label.SetTextColor(app.Styles.TertiaryTextColor)
 	filter.Input.SetPlaceholderTextColor(app.Styles.InverseTextColor)
 	filter.Input.SetFieldTextColor(app.Styles.PrimaryTextColor)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -14,8 +15,21 @@ import (
 	"github.com/jorgerojas26/lazysql/app"
 	"github.com/jorgerojas26/lazysql/commands"
 	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 	"github.com/jorgerojas26/lazysql/internal/telemetry"
+	"github.com/jorgerojas26/lazysql/internal/vimedit"
+	"github.com/jorgerojas26/lazysql/lib"
 	"github.com/jorgerojas26/lazysql/models"
+)
+
+const (
+	// editorTabWidth is both the width of an indent and what a literal tab
+	// character takes on screen. Tab inserts that many spaces.
+	editorTabWidth = 2
+	// editorPopupRows is how many completions the popup shows at most.
+	editorPopupRows = 10
+	// editorClipboardDelay batches a burst of yanks into one clipboard write.
+	editorClipboardDelay = 120 * time.Millisecond
 )
 
 // ---------------------------------------------------------------------------
@@ -47,13 +61,22 @@ func (m VimMode) String() string {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Undo / Redo
-// ---------------------------------------------------------------------------
+// label is the short name shown in the status bar badge.
+func (m VimMode) label() string {
+	return strings.Trim(m.String(), "- ")
+}
 
-type undoEntry struct {
-	lines  []string
-	cx, cy int
+func vimModeOf(mode vimedit.Mode) VimMode {
+	switch mode {
+	case vimedit.Normal:
+		return VimModeNormal
+	case vimedit.Visual:
+		return VimModeVisual
+	case vimedit.VisualLine:
+		return VimModeVisualLine
+	default:
+		return VimModeInsert
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -67,34 +90,40 @@ type SQLEditorState struct {
 
 // SQLEditor is a custom multi-line SQL editor with syntax highlighting,
 // vim keybindings, and autocomplete.
+//
+// It is a thin view: every text and cursor operation lives in the vimedit
+// engine, which is plain Go with no terminal in it. The view only translates
+// key events, draws the result, and runs the autocomplete popup.
 type SQLEditor struct {
 	*tview.Box
 
-	// --- text buffer ---
-	lines    []string
-	cx, cy   int // cursor: byte column, line index
-	ox, oy   int // scroll: byte offset, line offset
-	tabWidth int
+	// --- text buffer and vim engine ---
+	ed      *vimedit.Editor
+	vimMode VimMode // mirrors ed.Mode() after every key
 
-	// --- selection (visual mode) ---
-	selecting    bool
-	selCX, selCY int
+	// --- scroll ---
+	ox, oy int // display column offset, line offset
+	// sideways is set while the view is moved by the touchpad: the view stays
+	// where it was put until the next key.
+	sideways bool
 
-	// --- vim mode ---
-	vimMode VimMode
+	// --- keys that can follow a half typed command ---
+	whichKeyFor   string
+	whichKeyAt    time.Time
+	whichKeyTimer *time.Timer
 
-	// --- double-key leader tracking ---
-	leaderKey   rune
-	leaderAt    time.Time
-	leaderDelay time.Duration
+	// --- syntax highlighting, cached per buffer revision ---
+	hlValid  bool
+	hlRev    int
+	hlFg     tcell.Color
+	hlBg     tcell.Color
+	hlStyles []tcell.Style // one per rune of the whole text
+	hlStarts []int         // rune offset of every line
 
-	// --- yank / paste ---
-	yankText string
-
-	// --- undo ---
-	undoStack []undoEntry
-	redoStack []undoEntry
-	maxUndo   int
+	// --- system clipboard mirror for yanks ---
+	clipMu    sync.Mutex
+	clipText  string
+	clipTimer *time.Timer
 
 	// --- autocomplete ---
 	completer   *Autocompleter
@@ -103,6 +132,7 @@ type SQLEditor struct {
 	acOffset    int // scroll offset — index of first visible item
 	acPrefix    string
 	acTableHint string
+	acWaiting   string // table whose columns are being loaded for the popup
 	acVisible   bool
 
 	// --- existing API fields ---
@@ -112,28 +142,33 @@ type SQLEditor struct {
 	ConnectionURL string
 	cancelQuery   func() bool
 	loadColumns   func(table string)
+	onLeave       func()
 }
 
 // NewSQLEditor creates a new SQL editor.
 func NewSQLEditor(connectionURL string) *SQLEditor {
 	e := &SQLEditor{
-		Box:         tview.NewBox(),
-		lines:       []string{""},
-		cx:          0,
-		cy:          0,
-		ox:          0,
-		oy:          0,
-		tabWidth:    4,
-		vimMode:     VimModeInsert,
-		leaderDelay: 500 * time.Millisecond,
-		maxUndo:     100,
-		completer:   NewAutocompleter(),
+		Box:       tview.NewBox(),
+		ed:        vimedit.New(),
+		vimMode:   VimModeInsert,
+		completer: NewAutocompleter(),
 		state: &SQLEditorState{
 			isFocused: false,
 		},
 		subscribers:   nil,
 		ConnectionURL: connectionURL,
 	}
+
+	e.SetBorder(true)
+	e.SetTitle(" [^k] Query ")
+	e.SetTitleAlign(tview.AlignLeft)
+	e.SetBorderColor(app.Styles.InverseTextColor)
+	e.SetTitleColor(app.Styles.InverseTextColor)
+
+	e.ed.SetIndent(strings.Repeat(" ", editorTabWidth))
+	e.ed.SetAutoCase(upperCaseKeyword)
+	e.ed.SetYankHook(e.mirrorToClipboard)
+
 	return e
 }
 
@@ -143,32 +178,16 @@ func NewSQLEditor(connectionURL string) *SQLEditor {
 
 // GetText returns the full editor content.
 func (e *SQLEditor) GetText() string {
-	return strings.Join(e.lines, "\n")
+	return e.ed.Text()
 }
 
-// SetText replaces the editor content and optionally resets the cursor.
+// SetText replaces the editor content. With setCursor the cursor moves to the
+// end of the text, otherwise to the start.
 func (e *SQLEditor) SetText(text string, setCursor bool) {
-	e.pushUndo()
-	// Strip \r from Windows-style line endings
-	text = strings.ReplaceAll(text, "\r", "")
-	e.lines = splitLines(text)
-	if len(e.lines) == 0 {
-		e.lines = []string{""}
-	}
-	if setCursor {
-		e.cy = len(e.lines) - 1
-		e.cx = len(e.lines[e.cy])
-		e.oy = max(0, e.cy-5)
-		e.ox = 0
-	} else {
-		e.cx = 0
-		e.cy = 0
-		e.ox = 0
-		e.oy = 0
-	}
-	e.selecting = false
-	e.leaderKey = 0
-	e.acVisible = false
+	e.ed.SetText(text, setCursor)
+	e.ox, e.oy = 0, 0
+	e.hideAutocomplete()
+	e.syncMode()
 }
 
 // Subscribe returns a channel for state change events.
@@ -207,7 +226,6 @@ func (e *SQLEditor) SetIsFocused(isFocused bool) {
 }
 
 // Focus overrides tview.Box.Focus to track focus state.
-// This ensures the cursor is drawn when the editor has focus.
 func (e *SQLEditor) Focus(delegate func(p tview.Primitive)) {
 	e.Box.Focus(delegate)
 	e.state.isFocused = true
@@ -217,16 +235,19 @@ func (e *SQLEditor) Focus(delegate func(p tview.Primitive)) {
 func (e *SQLEditor) Blur() {
 	e.Box.Blur()
 	e.state.isFocused = false
+	e.hideAutocomplete()
 }
 
 // Highlight sets the border/foreground color to active.
 func (e *SQLEditor) Highlight() {
-	e.SetBorderColor(app.Styles.PrimaryTextColor)
+	e.SetBorderColor(app.Styles.ActiveBorderColor)
+	e.SetTitleColor(app.Styles.ActiveBorderColor)
 }
 
 // SetBlur sets the border/foreground color to inactive.
 func (e *SQLEditor) SetBlur() {
 	e.SetBorderColor(app.Styles.InverseTextColor)
+	e.SetTitleColor(app.Styles.InverseTextColor)
 }
 
 // SetTables passes table names to the autocompleter.
@@ -234,13 +255,16 @@ func (e *SQLEditor) SetTables(tables []string) {
 	e.completer.SetTables(tables)
 }
 
-// SetColumns passes column names for a table to the autocompleter. When a
-// pending table completion is visible, refreshing the suggestions here makes
-// the asynchronously fetched columns available without another keypress.
+// SetColumns passes column names for a table to the autocompleter. When the
+// popup was waiting for exactly these columns, refreshing it here makes them
+// available without another keypress.
 func (e *SQLEditor) SetColumns(table string, columns []string) {
 	e.completer.SetColumns(table, columns)
-	if e.acTableHint != "" && strings.EqualFold(e.acTableHint, table) && e.completer.HasColumns(e.acTableHint) {
-		e.triggerAutocomplete()
+	if e.acWaiting != "" && strings.EqualFold(e.acWaiting, table) && e.completer.HasColumns(e.acWaiting) {
+		e.acWaiting = ""
+		if e.ed.Mode() == vimedit.Insert {
+			e.triggerAutocomplete(false)
+		}
 	}
 }
 
@@ -257,6 +281,14 @@ func (e *SQLEditor) SetQueryCancelFunc(cancel func() bool) {
 	e.cancelQuery = cancel
 }
 
+// SetOnLeave installs the function that runs when Escape is pressed in Normal
+// mode and the editor should give up focus. It runs inside the key event, so
+// focus has already moved when the next key arrives. Without it the editor
+// publishes eventSQLEditorEscape instead.
+func (e *SQLEditor) SetOnLeave(leave func()) {
+	e.onLeave = leave
+}
+
 // ---------------------------------------------------------------------------
 // Input handling
 // ---------------------------------------------------------------------------
@@ -264,861 +296,340 @@ func (e *SQLEditor) SetQueryCancelFunc(cancel func() bool) {
 // InputHandler returns the event handler for this widget.
 func (e *SQLEditor) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
 	return func(event *tcell.EventKey, _ func(p tview.Primitive)) {
-		// --- 1. Always handle open-in-external-editor (Ctrl+Space) ---
-		cmd := app.Keymaps.Group(app.EditorGroup).Resolve(event)
-		if (event.Key() == tcell.KeyEscape || cmd == commands.CancelQuery) && e.cancelQuery != nil && e.cancelQuery() {
+		e.handleKey(event)
+	}
+}
+
+// PasteHandler inserts bracketed paste text in one piece. Typing it key by key
+// would auto-indent every line and pop the autocomplete up.
+func (e *SQLEditor) PasteHandler() func(text string, setFocus func(p tview.Primitive)) {
+	return func(text string, _ func(p tview.Primitive)) {
+		e.ed.Paste(text)
+		e.hideAutocomplete()
+		e.syncMode()
+	}
+}
+
+// handleKey is the whole key pipeline. Everything happens synchronously, so
+// the state a key sees is always the state the previous key left behind.
+func (e *SQLEditor) handleKey(event *tcell.EventKey) {
+	mode := e.ed.Mode()
+
+	// A key brings the view back to the cursor.
+	e.sideways = false
+	defer e.armWhichKey()
+
+	// A terminal reports Escape followed quickly by a key as Alt+key. In
+	// Insert and Visual mode that is "leave the mode, then press the key".
+	if event.Key() == tcell.KeyRune && event.Modifiers()&tcell.ModAlt != 0 {
+		if mode == vimedit.Normal {
 			return
 		}
-		if cmd == commands.OpenInExternalEditor {
-			if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-				var newText string
-				app.App.Suspend(func() {
-					newText = openExternalEditor(e.GetText(), e.ConnectionURL)
-				})
-				if newText != e.GetText() {
-					// SetText already calls pushUndo internally
-					e.SetText(newText, true)
-				}
-			}
+		e.handleKey(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+		e.handleKey(tcell.NewEventKey(tcell.KeyRune, event.Rune(), event.Modifiers()&^tcell.ModAlt))
+		return
+	}
+
+	cmd := app.Keymaps.Group(app.EditorGroup).Resolve(event)
+
+	// Ctrl-Enter and Alt-Enter run the query as well. Terminals that cannot
+	// tell Ctrl-Enter from Enter only deliver Alt-Enter.
+	if event.Key() == tcell.KeyEnter && event.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) != 0 {
+		cmd = commands.Execute
+	}
+
+	// Most terminals send a plain Enter for Ctrl-Enter. In Normal mode Enter
+	// has no use of its own, so there it runs the query as well.
+	if event.Key() == tcell.KeyEnter && mode == vimedit.Normal && e.ed.Pending() == "" && app.App.Config().EnterRunsQuery {
+		cmd = commands.Execute
+	}
+
+	if (event.Key() == tcell.KeyEscape || cmd == commands.CancelQuery) && e.cancelQuery != nil && e.cancelQuery() {
+		return
+	}
+
+	switch cmd {
+	case commands.OpenInExternalEditor:
+		e.openInExternalEditor()
+		return
+	case commands.Analyze:
+		e.hideAutocomplete()
+		e.Publish(eventSQLEditorAnalyze, e.GetText())
+		return
+	case commands.Execute:
+		e.hideAutocomplete()
+		e.Publish(eventSQLEditorQuery, e.GetText())
+		// Running a query ends the typing: back to Normal mode.
+		e.ed.EnterNormal()
+		e.syncMode()
+		return
+	}
+
+	// Ctrl-K is the completion key: it takes the selected suggestion, or opens
+	// the list when there is none yet.
+	if event.Key() == tcell.KeyCtrlK {
+		if mode != vimedit.Insert {
 			return
 		}
 
-		// --- 2. Autocomplete handling ---
 		if e.acVisible {
-			switch {
-			case event.Key() == tcell.KeyDown || event.Key() == tcell.KeyTab || event.Key() == tcell.KeyCtrlN:
-				e.acSelected = min(e.acSelected+1, len(e.acItems)-1)
-				e.scrollAutocomplete()
-				return
-			case event.Key() == tcell.KeyUp || event.Key() == tcell.KeyCtrlP:
-				e.acSelected = max(e.acSelected-1, 0)
-				e.scrollAutocomplete()
-				return
-			case event.Key() == tcell.KeyEnter || event.Key() == tcell.KeyTab:
-				if e.acSelected >= 0 && e.acSelected < len(e.acItems) {
-					e.acceptCompletion()
-				}
-				e.acVisible = false
-				return
-			case event.Key() == tcell.KeyEscape:
-				e.acVisible = false
-				return
-			}
-		}
-
-		// --- 3. Vim mode dispatch ---
-		// In normal mode, vim commands take priority over keymap.
-		// In insert/visual mode, keymap (Ctrl+R = Execute) takes priority.
-		if e.vimMode == VimModeNormal {
-			// Check for keymap Execute (Ctrl+R) — still handled in normal mode
-			if cmd == commands.Execute {
-				e.acVisible = false
-				e.Publish(eventSQLEditorQuery, e.GetText())
-				return
-			}
-			e.handleNormalMode(event)
-			return
-		}
-
-		// Insert & Visual mode: keymap commands first
-		if cmd == commands.Execute {
-			e.acVisible = false
-			e.Publish(eventSQLEditorQuery, e.GetText())
-			return
-		}
-
-		switch e.vimMode {
-		case VimModeInsert:
-			e.handleInsertMode(event)
-		case VimModeVisual, VimModeVisualLine:
-			e.handleVisualMode(event)
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Insert mode handling
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) handleInsertMode(event *tcell.EventKey) {
-	switch event.Key() {
-	case tcell.KeyEscape:
-		e.vimMode = VimModeNormal
-		e.acVisible = false
-		e.leaderKey = 0
-		if e.cx > 0 {
-			e.cx--
-		}
-		return
-
-	case tcell.KeyEnter:
-		e.pushUndo()
-		// Uppercase the keyword before Enter (if any)
-		if e.cx > 0 {
-			e.autoUppercaseKeyword()
-		}
-		e.splitLine()
-		return
-
-	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if e.cx > 0 || e.cy > 0 {
-			e.pushUndo()
-			e.backspace()
-		}
-		return
-
-	case tcell.KeyDelete:
-		e.pushUndo()
-		e.deleteChar()
-		return
-
-	case tcell.KeyLeft:
-		e.moveLeft()
-		return
-
-	case tcell.KeyRight:
-		e.moveRight()
-		return
-
-	case tcell.KeyUp:
-		e.moveUp()
-		return
-
-	case tcell.KeyDown:
-		e.moveDown()
-		return
-
-	case tcell.KeyHome:
-		e.cx = 0
-		return
-
-	case tcell.KeyEnd:
-		e.cx = len(e.lines[e.cy])
-		return
-
-	case tcell.KeyCtrlU:
-		e.pushUndo()
-		e.deleteLineTextBeforeCursor()
-
-	case tcell.KeyCtrlK:
-		e.pushUndo()
-		e.deleteFromCursorToEnd()
-
-	case tcell.KeyCtrlW:
-		e.pushUndo()
-		e.deleteLastWord()
-	}
-
-	// Printable character
-	if event.Key() == tcell.KeyRune {
-		ch := event.Rune()
-		e.insertRune(ch)
-		e.triggerAutocomplete()
-		// Auto-uppercase SQL keywords when followed by a word boundary
-		if isWordBoundaryRune(ch) && e.cx > 1 {
-			e.autoUppercaseKeyword()
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Normal mode handling
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) handleNormalMode(event *tcell.EventKey) {
-	// Leader key timeout check
-	if e.leaderKey != 0 && time.Since(e.leaderAt) > e.leaderDelay {
-		e.executeLeaderCommand(e.leaderKey)
-		e.leaderKey = 0
-	}
-
-	if event.Key() == tcell.KeyRune {
-		ch := event.Rune()
-
-		// Double-key leader handling
-		if e.leaderKey != 0 {
-			if ch == e.leaderKey {
-				e.leaderKey = 0
-				e.executeDoubleKeyCommand(ch)
-				return
-			}
-			// Non-matching: execute the leader, then process this key
-			e.executeLeaderCommand(e.leaderKey)
-			e.leaderKey = 0
-			// Fall through to process ch as a single command
-		}
-
-		switch ch {
-		case 'j':
-			e.moveDown()
-		case 'k':
-			e.moveUp()
-		case 'h':
-			e.moveLeft()
-		case 'l':
-			e.moveRight()
-		case 'w':
-			e.wordForward()
-		case 'b':
-			e.wordBackward()
-		case '0':
-			e.cx = 0
-		case '^':
-			e.cx = firstNonWhitespace(e.lines[e.cy])
-		case '$':
-			e.cx = len(e.lines[e.cy])
-		case 'i':
-			e.vimMode = VimModeInsert
-		case 'a':
-			e.vimMode = VimModeInsert
-			if e.cx < len(e.lines[e.cy]) {
-				e.cx++
-			}
-		case 'I':
-			e.cx = 0
-			e.vimMode = VimModeInsert
-		case 'A':
-			e.cx = len(e.lines[e.cy])
-			e.vimMode = VimModeInsert
-		case 'o':
-			e.pushUndo()
-			e.cy++
-			e.lines = append(e.lines[:e.cy], append([]string{""}, e.lines[e.cy:]...)...)
-			e.cx = 0
-			e.vimMode = VimModeInsert
-		case 'O':
-			e.pushUndo()
-			e.lines = append(e.lines[:e.cy], append([]string{""}, e.lines[e.cy:]...)...)
-			e.cx = 0
-			e.vimMode = VimModeInsert
-		case 'x':
-			e.pushUndo()
-			e.deleteChar()
-		case 'X':
-			e.pushUndo()
-			e.backspace()
-		case 'D':
-			e.pushUndo()
-			e.lines[e.cy] = e.lines[e.cy][:e.cx]
-		case 'p':
-			e.pasteAfter()
-		case 'P':
-			e.pasteBefore()
-		case 'u':
-			e.undo()
-		case 'd':
-			e.leaderKey = 'd'
-			e.leaderAt = time.Now()
-		case 'y':
-			e.leaderKey = 'y'
-			e.leaderAt = time.Now()
-		case 'g':
-			e.leaderKey = 'g'
-			e.leaderAt = time.Now()
-		case 'G':
-			e.cy = len(e.lines) - 1
-			e.cx = 0
-		case 'v':
-			e.vimMode = VimModeVisual
-			e.selecting = true
-			e.selCX, e.selCY = e.cx, e.cy
-		case 'V':
-			e.vimMode = VimModeVisualLine
-			e.selecting = true
-			e.selCX, e.selCY = 0, e.cy
-		case '.':
-			// Repeat last action (stub - future improvement)
-		}
-
-		return
-	}
-
-	// Non-rune keys
-	switch event.Key() {
-	case tcell.KeyEscape:
-		if e.vimMode != VimModeNormal {
-			e.vimMode = VimModeNormal
+			e.acceptCompletion()
 		} else {
-			// Unfocus the editor (existing behavior)
-			e.Publish(eventSQLEditorEscape, "")
+			e.triggerAutocomplete(true)
 		}
-	case tcell.KeyEnter:
-		e.pushUndo()
-		e.splitLine()
-	case tcell.KeyUp:
-		e.moveUp()
-	case tcell.KeyDown:
-		e.moveDown()
-	case tcell.KeyLeft:
-		e.moveLeft()
-	case tcell.KeyRight:
-		e.moveRight()
-	case tcell.KeyHome:
-		e.cx = 0
-	case tcell.KeyEnd:
-		e.cx = len(e.lines[e.cy])
-	case tcell.KeyPgUp:
-		e.pageUp()
-	case tcell.KeyPgDn:
-		e.pageDown()
-	case tcell.KeyCtrlR:
-		e.redo()
-	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		e.pushUndo()
-		e.backspace()
-	case tcell.KeyDelete:
-		e.pushUndo()
-		e.deleteChar()
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Visual mode handling
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) handleVisualMode(event *tcell.EventKey) {
-	if event.Key() == tcell.KeyRune {
-		ch := event.Rune()
-
-		switch ch {
-		case 'j':
-			e.moveDown()
-		case 'k':
-			e.moveUp()
-		case 'h':
-			e.moveLeft()
-		case 'l':
-			e.moveRight()
-		case 'w':
-			e.wordForward()
-		case 'b':
-			e.wordBackward()
-		case '0':
-			e.cx = 0
-		case '$':
-			e.cx = len(e.lines[e.cy])
-		case 'y':
-			e.yankSelection()
-			e.vimMode = VimModeNormal
-			e.selecting = false
-		case 'd', 'x':
-			e.pushUndo()
-			e.deleteSelection()
-			e.vimMode = VimModeNormal
-			e.selecting = false
-		case 'D':
-			e.pushUndo()
-			e.deleteSelection()
-			e.vimMode = VimModeNormal
-			e.selecting = false
-		case 'V':
-			e.vimMode = VimModeVisualLine
-			e.selCY = e.cy
-		}
-
 		return
 	}
 
+	if e.acVisible && mode == vimedit.Insert && e.handlePopupKey(event) {
+		return
+	}
+
+	key, ok := toVimKey(event)
+	if !ok {
+		return
+	}
+
+	res := e.ed.Handle(key)
+	e.syncMode()
+
+	if res.Leave {
+		e.hideAutocomplete()
+		e.leave()
+		return
+	}
+
+	e.updateAutocomplete(event, res)
+}
+
+// handlePopupKey handles the keys that act on the open completion popup. It
+// reports whether the key was used. Escape is not one of them: it closes the
+// popup and still leaves Insert mode in the same key press.
+func (e *SQLEditor) handlePopupKey(event *tcell.EventKey) bool {
 	switch event.Key() {
-	case tcell.KeyEscape:
-		e.vimMode = VimModeNormal
-		e.selecting = false
-	case tcell.KeyUp:
-		e.moveUp()
-	case tcell.KeyDown:
-		e.moveDown()
-	case tcell.KeyLeft:
-		e.moveLeft()
-	case tcell.KeyRight:
-		e.moveRight()
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Buffer operations
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) insertRune(ch rune) {
-	// cx is a byte index; use string concatenation
-	cx := min(e.cx, len(e.lines[e.cy]))
-	e.lines[e.cy] = e.lines[e.cy][:cx] + string(ch) + e.lines[e.cy][cx:]
-	e.cx = cx + len(string(ch))
-	e.clampCursor()
-}
-
-func (e *SQLEditor) backspace() {
-	if e.cx > 0 {
-		// cx is a byte index; string slicing is safe for ASCII SQL text
-		e.lines[e.cy] = e.lines[e.cy][:e.cx-1] + e.lines[e.cy][e.cx:]
-		e.cx--
-	} else if e.cy > 0 {
-		// Join with previous line
-		prevLen := len(e.lines[e.cy-1])
-		e.lines[e.cy-1] += e.lines[e.cy]
-		e.lines = append(e.lines[:e.cy], e.lines[e.cy+1:]...)
-		e.cy--
-		e.cx = prevLen
-	}
-}
-
-func (e *SQLEditor) deleteChar() {
-	if e.cx < len(e.lines[e.cy]) {
-		e.lines[e.cy] = e.lines[e.cy][:e.cx] + e.lines[e.cy][e.cx+1:]
-	} else if e.cy < len(e.lines)-1 {
-		// Join with next line
-		e.lines[e.cy] += e.lines[e.cy+1]
-		e.lines = append(e.lines[:e.cy+1], e.lines[e.cy+2:]...)
-	}
-}
-
-func (e *SQLEditor) splitLine() {
-	line := e.lines[e.cy]
-	before := ""
-	after := ""
-	if e.cx <= len(line) {
-		before = line[:e.cx]
-		after = line[e.cx:]
-	}
-	e.lines[e.cy] = before
-	e.cy++
-	e.lines = append(e.lines[:e.cy], append([]string{after}, e.lines[e.cy:]...)...)
-	e.cx = 0
-}
-
-func (e *SQLEditor) deleteLineTextBeforeCursor() {
-	if e.cx > 0 {
-		e.lines[e.cy] = e.lines[e.cy][e.cx:]
-		e.cx = 0
-	}
-}
-
-func (e *SQLEditor) deleteFromCursorToEnd() {
-	if e.cx < len(e.lines[e.cy]) {
-		e.lines[e.cy] = e.lines[e.cy][:e.cx]
-	}
-}
-
-func (e *SQLEditor) deleteLastWord() {
-	if e.cx == 0 {
-		if e.cy > 0 {
-			// Join with previous line (same as backspace at line start)
-			prevLen := len(e.lines[e.cy-1])
-			e.lines[e.cy-1] += e.lines[e.cy]
-			e.lines = append(e.lines[:e.cy], e.lines[e.cy+1:]...)
-			e.cy--
-			e.cx = prevLen
-		}
-		return
-	}
-
-	line := e.lines[e.cy]
-	// 1. Skip whitespace right before cursor
-	end := e.cx - 1
-	for end >= 0 && (line[end] == ' ' || line[end] == '\t') {
-		end--
-	}
-	// 2. Skip the word (non-whitespace)
-	for end >= 0 && line[end] != ' ' && line[end] != '\t' {
-		end--
-	}
-	// 3. Delete from end+1 to e.cx (the word + any whitespace before cursor)
-	start := end + 1
-	e.lines[e.cy] = line[:start] + line[e.cx:]
-	e.cx = start
-}
-
-// autoUppercaseKeyword converts the word before the cursor to uppercase if
-// it is a known SQL keyword. Called after inserting a word-boundary character.
-func (e *SQLEditor) autoUppercaseKeyword() {
-	line := e.lines[e.cy]
-	if len(line) < 2 {
-		return
-	}
-	// Find the start of the word before cursor.
-	// e.cx points past the boundary character, so the word is at [start, e.cx-1).
-	end := e.cx - 1
-	if end <= 0 {
-		return
-	}
-	start := end - 1
-	for start >= 0 {
-		b := line[start]
-		if b == ' ' || b == '\t' || b == '\n' || b == '\r' || isPunctByte(b) {
-			start++
-			break
-		}
-		start--
-	}
-	if start < 0 {
-		start = 0
-	}
-	if start >= end {
-		return
-	}
-
-	word := line[start:end]
-	upper := strings.ToUpper(word)
-	if upper == word {
-		return // already uppercase
-	}
-	if !isKeyword(upper) {
-		return // not a SQL keyword
-	}
-
-	e.lines[e.cy] = line[:start] + upper + line[end:]
-	e.cx = start + len(upper) + 1 // +1 for the boundary character
-}
-
-// isWordBoundaryRune returns true for characters that typically end a SQL word.
-func isWordBoundaryRune(ch rune) bool {
-	return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' ||
-		ch == ';' || ch == ',' || ch == '(' || ch == ')' ||
-		ch == '\'' || ch == '"'
-}
-
-func isPunctByte(b byte) bool {
-	switch b {
-	case ';', ',', '(', ')', '\'', '"', '=', '<', '>', '!', '+', '-', '*', '/':
+	case tcell.KeyTab, tcell.KeyDown, tcell.KeyCtrlN:
+		e.selectCompletion(1)
 		return true
+	case tcell.KeyBacktab, tcell.KeyUp, tcell.KeyCtrlP:
+		e.selectCompletion(-1)
+		return true
+	case tcell.KeyEnter, tcell.KeyCtrlY:
+		e.acceptCompletion()
+		return true
+	case tcell.KeyEscape:
+		e.hideAutocomplete()
 	}
 	return false
 }
 
-func (e *SQLEditor) pasteAfter() {
-	if e.yankText == "" {
+// selectCompletion moves the selection of the popup and wraps around at both
+// ends, so Tab can be pressed until the wanted item comes up.
+func (e *SQLEditor) selectCompletion(delta int) {
+	n := len(e.acItems)
+	if n == 0 {
 		return
 	}
-	e.pushUndo()
-	parts := strings.Split(e.yankText, "\n")
-	if len(parts) == 1 {
-		// Paste inline
-		pos := min(e.cx, len(e.lines[e.cy]))
-		e.lines[e.cy] = e.lines[e.cy][:pos] + e.yankText + e.lines[e.cy][pos:]
-		e.cx = pos + len(e.yankText)
-	} else {
-		// Paste as lines below current
-		var newLines []string
-		newLines = append(newLines, e.lines[:e.cy+1]...)
-		newLines = append(newLines, parts...)
-		newLines = append(newLines, e.lines[e.cy+1:]...)
-		e.lines = newLines
-		e.cy += len(parts) - 1
-		e.cx = 0
-	}
+
+	e.acSelected = (e.acSelected + delta + n) % n
+	e.scrollAutocomplete()
 }
 
-func (e *SQLEditor) pasteBefore() {
-	if e.yankText == "" {
+// leave gives focus away after Escape in Normal mode.
+func (e *SQLEditor) leave() {
+	if e.onLeave != nil {
+		e.onLeave()
 		return
 	}
-	e.pushUndo()
-	parts := strings.Split(e.yankText, "\n")
-	if len(parts) == 1 {
-		// Paste inline before cursor
-		pos := min(e.cx, len(e.lines[e.cy]))
-		e.lines[e.cy] = e.lines[e.cy][:pos] + e.yankText + e.lines[e.cy][pos:]
-		e.cx = pos
-	} else {
-		// Paste as lines above current
-		var newLines []string
-		newLines = append(newLines, e.lines[:e.cy]...)
-		newLines = append(newLines, parts...)
-		newLines = append(newLines, e.lines[e.cy:]...)
-		e.lines = newLines
-		e.cy--
-		if e.cy < 0 {
-			e.cy = 0
-		}
-		e.cx = 0
-	}
+	e.Publish(eventSQLEditorEscape, "")
 }
 
-// ---------------------------------------------------------------------------
-// Selection operations
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) getSelectionRange() (startLine, startCol, endLine, endCol int) {
-	// Determine which point is earlier
-	if e.selCY < e.cy || (e.selCY == e.cy && e.selCX <= e.cx) {
-		return e.selCY, e.selCX, e.cy, e.cx
+// AppendQuery adds a query after the text that is already there, separated by
+// a blank line, and moves the cursor to its end. An empty editor just gets it.
+func (e *SQLEditor) AppendQuery(query string) {
+	text := strings.TrimRight(e.GetText(), " \t\n")
+	if text != "" {
+		query = text + "\n\n" + query
 	}
-	return e.cy, e.cx, e.selCY, e.selCX
+
+	e.SetText(query, true)
+	e.EnterNormalMode()
 }
 
-func (e *SQLEditor) getSelectedText() string {
-	sl, sc, el, ec := e.getSelectionRange()
-	if sl == el {
-		if sc < len(e.lines[sl]) {
-			end := min(ec, len(e.lines[sl]))
-			return e.lines[sl][sc:end]
-		}
-		return ""
-	}
-	var parts []string
-	parts = append(parts, e.lines[sl][sc:])
-	for i := sl + 1; i < el; i++ {
-		parts = append(parts, e.lines[i])
-	}
-	if el < len(e.lines) && ec <= len(e.lines[el]) {
-		parts = append(parts, e.lines[el][:ec])
-	}
-	return strings.Join(parts, "\n")
+// EnterNormalMode puts the editor in Normal mode, which is how it opens when
+// it is reached with a shortcut. Typing starts with i or a.
+func (e *SQLEditor) EnterNormalMode() {
+	e.ed.EnterNormal()
+	e.hideAutocomplete()
+	e.syncMode()
 }
 
-func (e *SQLEditor) yankSelection() {
-	e.yankText = e.getSelectedText()
+func (e *SQLEditor) syncMode() {
+	e.vimMode = vimModeOf(e.ed.Mode())
 }
 
-func (e *SQLEditor) deleteSelection() {
-	sl, sc, el, ec := e.getSelectionRange()
-	e.yankText = e.getSelectedText()
-
-	if sl == el {
-		end := min(ec, len(e.lines[sl]))
-		e.lines[sl] = e.lines[sl][:sc] + e.lines[sl][end:]
-		e.cy = sl
-		e.cx = sc
-	} else {
-		// Build new lines without selection
-		var newLines []string
-		newLines = append(newLines, e.lines[:sl]...)
-		// First line: keep before selection
-		firstPart := ""
-		if sc < len(e.lines[sl]) {
-			firstPart = e.lines[sl][:sc]
-		}
-		// Last line: keep after selection
-		lastPart := ""
-		if el < len(e.lines) && ec <= len(e.lines[el]) {
-			lastPart = e.lines[el][ec:]
-		}
-		combinedLine := firstPart + lastPart
-		newLines = append(newLines, combinedLine)
-		for i := el + 1; i < len(e.lines); i++ {
-			newLines = append(newLines, e.lines[i])
-		}
-		e.lines = newLines
-		e.cy = sl
-		e.cx = sc
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Cursor movement
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) moveLeft() {
-	if e.cx > 0 {
-		e.cx--
-	} else if e.cy > 0 {
-		e.cy--
-		e.cx = len(e.lines[e.cy])
-	}
-}
-
-func (e *SQLEditor) moveRight() {
-	if e.cx < len(e.lines[e.cy]) {
-		e.cx++
-	} else if e.cy < len(e.lines)-1 {
-		e.cy++
-		e.cx = 0
-	}
-}
-
-func (e *SQLEditor) moveUp() {
-	if e.cy > 0 {
-		e.cy--
-		e.cx = min(e.cx, len(e.lines[e.cy]))
-	}
-}
-
-func (e *SQLEditor) moveDown() {
-	if e.cy < len(e.lines)-1 {
-		e.cy++
-		e.cx = min(e.cx, len(e.lines[e.cy]))
-	}
-}
-
-func (e *SQLEditor) wordForward() {
-	line := e.lines[e.cy]
-	if e.cx >= len(line) {
-		if e.cy < len(e.lines)-1 {
-			e.cy++
-			e.cx = 0
-		}
+func (e *SQLEditor) openInExternalEditor() {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return
 	}
-	// Skip whitespace
-	for e.cx < len(line) && (line[e.cx] == ' ' || line[e.cx] == '\t') {
-		e.cx++
-	}
-	if e.cx >= len(line) {
-		if e.cy < len(e.lines)-1 {
-			e.cy++
-			e.cx = 0
-		}
-		return
-	}
-	// Move through word
-	for e.cx < len(line) && line[e.cx] != ' ' && line[e.cx] != '\t' {
-		e.cx++
-	}
-}
 
-func (e *SQLEditor) wordBackward() {
-	if e.cx <= 0 {
-		if e.cy > 0 {
-			e.cy--
-			e.cx = len(e.lines[e.cy])
-		}
-		return
-	}
-	e.cx--
-	// Skip whitespace backward
-	for e.cx > 0 && (e.lines[e.cy][e.cx] == ' ' || e.lines[e.cy][e.cx] == '\t') {
-		e.cx--
-	}
-	// Move through word backward
-	for e.cx > 0 && e.lines[e.cy][e.cx-1] != ' ' && e.lines[e.cy][e.cx-1] != '\t' {
-		e.cx--
-	}
-}
-
-func (e *SQLEditor) pageUp() {
-	// GetInnerRect returns content area (excluding border).
-	// height-2: 1 line for status bar, 1 line margin.
-	_, _, _, height := e.GetInnerRect()
-	n := max(height-2, 1)
-	e.cy = max(e.cy-n, 0)
-	e.cx = min(e.cx, len(e.lines[e.cy]))
-}
-
-func (e *SQLEditor) pageDown() {
-	_, _, _, height := e.GetInnerRect()
-	n := max(height-2, 1)
-	// cy is 0-indexed, len(lines)-1 is the last valid line index.
-	e.cy = min(e.cy+n, len(e.lines)-1)
-	e.cx = min(e.cx, len(e.lines[e.cy]))
-}
-
-// ---------------------------------------------------------------------------
-// Double-key commands
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) executeLeaderCommand(ch rune) {
-	switch ch {
-	case 'g':
-		e.cy = 0
-		e.cx = 0
-	case 'd':
-		e.pushUndo()
-		e.lines[e.cy] = ""
-		e.cx = 0
-	case 'y':
-		e.yankText = e.lines[e.cy]
-	}
-}
-
-func (e *SQLEditor) executeDoubleKeyCommand(ch rune) {
-	switch ch {
-	case 'g':
-		e.cy = 0
-		e.cx = 0
-	case 'd':
-		e.pushUndo()
-		if len(e.lines) == 1 {
-			e.lines[0] = ""
-			e.cx = 0
-		} else {
-			e.lines = append(e.lines[:e.cy], e.lines[e.cy+1:]...)
-			if e.cy >= len(e.lines) {
-				e.cy = len(e.lines) - 1
-			}
-			e.cx = 0
-		}
-	case 'y':
-		e.yankText = e.lines[e.cy]
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Undo / Redo
-// ---------------------------------------------------------------------------
-
-func (e *SQLEditor) pushUndo() {
-	state := undoEntry{
-		lines: copyLines(e.lines),
-		cx:    e.cx,
-		cy:    e.cy,
-	}
-	e.undoStack = append(e.undoStack, state)
-	if len(e.undoStack) > e.maxUndo {
-		e.undoStack = e.undoStack[1:]
-	}
-	e.redoStack = nil
-}
-
-func (e *SQLEditor) undo() {
-	if len(e.undoStack) == 0 {
-		return
-	}
-	// Save current state to redo
-	e.redoStack = append(e.redoStack, undoEntry{
-		lines: copyLines(e.lines),
-		cx:    e.cx,
-		cy:    e.cy,
+	var newText string
+	app.App.Suspend(func() {
+		newText = openExternalEditor(e.GetText(), e.ConnectionURL)
 	})
-	// Restore
-	prev := e.undoStack[len(e.undoStack)-1]
-	e.undoStack = e.undoStack[:len(e.undoStack)-1]
-	e.lines = prev.lines
-	e.cx = prev.cx
-	e.cy = prev.cy
-	e.clampCursor()
-	e.scrollToCursor()
+	if newText != e.GetText() {
+		e.SetText(newText, true)
+	}
 }
 
-func (e *SQLEditor) redo() {
-	if len(e.redoStack) == 0 {
-		return
+// toVimKey translates a terminal key event into an engine key.
+func toVimKey(event *tcell.EventKey) (vimedit.Key, bool) {
+	ctrl := event.Modifiers()&tcell.ModCtrl != 0
+
+	switch event.Key() {
+	case tcell.KeyRune:
+		if ctrl {
+			return vimedit.CtrlKey(event.Rune()), true
+		}
+		return vimedit.RuneKey(event.Rune()), true
+	case tcell.KeyEscape:
+		return vimedit.Key{Code: vimedit.KeyEsc}, true
+	case tcell.KeyEnter:
+		return vimedit.Key{Code: vimedit.KeyEnter}, true
+	case tcell.KeyTab:
+		return vimedit.Key{Code: vimedit.KeyTab}, true
+	case tcell.KeyBacktab:
+		return vimedit.Key{Code: vimedit.KeyBacktab}, true
+	case tcell.KeyBackspace, tcell.KeyBackspace2:
+		return vimedit.Key{Code: vimedit.KeyBackspace}, true
+	case tcell.KeyDelete:
+		return vimedit.Key{Code: vimedit.KeyDelete}, true
+	case tcell.KeyUp:
+		return vimedit.Key{Code: vimedit.KeyUp, Ctrl: ctrl}, true
+	case tcell.KeyDown:
+		return vimedit.Key{Code: vimedit.KeyDown, Ctrl: ctrl}, true
+	case tcell.KeyLeft:
+		return vimedit.Key{Code: vimedit.KeyLeft, Ctrl: ctrl}, true
+	case tcell.KeyRight:
+		return vimedit.Key{Code: vimedit.KeyRight, Ctrl: ctrl}, true
+	case tcell.KeyHome:
+		return vimedit.Key{Code: vimedit.KeyHome}, true
+	case tcell.KeyEnd:
+		return vimedit.Key{Code: vimedit.KeyEnd}, true
+	case tcell.KeyPgUp:
+		return vimedit.Key{Code: vimedit.KeyPageUp}, true
+	case tcell.KeyPgDn:
+		return vimedit.Key{Code: vimedit.KeyPageDown}, true
+	case tcell.KeyCtrlUnderscore:
+		// Terminals send Ctrl+/ as the byte 0x1f.
+		return vimedit.CtrlKey('/'), true
 	}
-	// Save current state to undo
-	e.undoStack = append(e.undoStack, undoEntry{
-		lines: copyLines(e.lines),
-		cx:    e.cx,
-		cy:    e.cy,
+
+	if event.Key() >= tcell.KeyCtrlA && event.Key() <= tcell.KeyCtrlZ {
+		return vimedit.CtrlKey(rune('a' + event.Key() - tcell.KeyCtrlA)), true
+	}
+
+	return vimedit.Key{}, false
+}
+
+// upperCaseKeyword is the auto-case hook of the engine: SQL keywords become
+// upper case when the word ends.
+func upperCaseKeyword(word string) (string, bool) {
+	upper := strings.ToUpper(word)
+	if upper == word || !isKeyword(upper) {
+		return "", false
+	}
+	return upper, true
+}
+
+// ---------------------------------------------------------------------------
+// System clipboard
+// ---------------------------------------------------------------------------
+
+// mirrorToClipboard copies yanked text to the system clipboard. The write
+// runs later on its own goroutine, so a slow clipboard tool never delays a key.
+func (e *SQLEditor) mirrorToClipboard(text string) {
+	e.clipMu.Lock()
+	defer e.clipMu.Unlock()
+
+	e.clipText = text
+	if e.clipTimer != nil {
+		e.clipTimer.Stop()
+	}
+	e.clipTimer = time.AfterFunc(editorClipboardDelay, func() {
+		e.clipMu.Lock()
+		pending := e.clipText
+		e.clipMu.Unlock()
+
+		if err := lib.NewClipboard().Write(pending); err != nil {
+			logger.Error("Failed to copy yanked text to the clipboard", map[string]any{"error": err.Error()})
+		}
 	})
-	// Restore
-	next := e.redoStack[len(e.redoStack)-1]
-	e.redoStack = e.redoStack[:len(e.redoStack)-1]
-	e.lines = next.lines
-	e.cx = next.cx
-	e.cy = next.cy
-	e.clampCursor()
-	e.scrollToCursor()
 }
 
 // ---------------------------------------------------------------------------
 // Autocomplete
 // ---------------------------------------------------------------------------
 
-func (e *SQLEditor) triggerAutocomplete() {
-	text := e.GetText()
-	cursorPos := e.cursorByteOffset()
+// updateAutocomplete decides after a key whether the popup opens, refreshes
+// or closes.
+func (e *SQLEditor) updateAutocomplete(event *tcell.EventKey, res vimedit.Result) {
+	if e.ed.Mode() != vimedit.Insert {
+		e.hideAutocomplete()
+		return
+	}
+
+	if !res.Changed {
+		if res.Moved {
+			e.hideAutocomplete()
+		}
+		return
+	}
+
+	switch event.Key() {
+	case tcell.KeyRune:
+		if event.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) == 0 && isCompletionRune(event.Rune()) {
+			e.triggerAutocomplete(false)
+			return
+		}
+	case tcell.KeyBackspace, tcell.KeyBackspace2:
+		if e.acVisible {
+			e.triggerAutocomplete(false)
+			return
+		}
+	}
+
+	e.hideAutocomplete()
+}
+
+func isCompletionRune(r rune) bool {
+	return r == '_' || r == '.' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func (e *SQLEditor) hideAutocomplete() {
+	e.acVisible = false
+	e.acWaiting = ""
+}
+
+// triggerAutocomplete looks at the statement around the cursor, so aliases
+// and tables of other statements in the buffer do not leak into it. With force
+// the popup also opens without a typed word and for a word that is already
+// complete: that is what Ctrl-K asks for.
+func (e *SQLEditor) triggerAutocomplete(force bool) {
+	stmt, pos := sqlstmt.Text(e.GetText(), e.ed.CursorOffset())
 
 	// 1. Extract context: handles "table.col", "alias.col", and plain words
-	prefix, tableName := extractCompletionContext(text, cursorPos)
+	prefix, qualifier := extractCompletionContext(stmt, pos)
 
 	// 2. Resolve table name: check aliases, then fall back to FROM/JOIN hints
-	if tableName != "" {
-		aliases := resolveAliases(text, cursorPos)
-		if resolved, ok := aliases[strings.ToLower(tableName)]; ok {
+	tableName := qualifier
+	if qualifier != "" {
+		aliases := resolveAliases(stmt, pos)
+		if resolved, ok := aliases[strings.ToLower(qualifier)]; ok {
 			tableName = resolved
 		}
-		// Keep the original tableName if alias resolution didn't find it
+		// Keep the original name if alias resolution didn't find it
 		// (it might be a real table name, not an alias)
 	} else {
-		tableName = extractTableHint(text, cursorPos)
+		tableName = extractTableHint(stmt, pos)
 	}
 
 	e.acPrefix = prefix
@@ -1127,14 +638,25 @@ func (e *SQLEditor) triggerAutocomplete() {
 	// A table-qualified completion is the explicit signal that its columns are
 	// needed. The callback is deduplicated by the shared metadata cache.
 	if tableName != "" && !e.completer.HasColumns(tableName) && e.loadColumns != nil {
+		e.acWaiting = tableName
 		e.loadColumns(tableName)
 	}
 
-	// Show completions when:
-	// - A table is specified (even with empty prefix — the "table." case)
-	// - The user has typed at least 1 character of a word
-	if tableName != "" || len(prefix) >= 1 {
+	// Show completions after "table." (even with nothing typed behind the dot)
+	// or once at least one character of a word has been typed. A hint from the
+	// FROM clause alone never opens the popup.
+	if qualifier != "" || prefix != "" || force {
 		items := e.completer.GetCompletions(prefix, tableName)
+		if len(items) == 0 && prefix == "" {
+			items = e.completer.All(tableName)
+		}
+
+		// Nothing left to complete when the word is already typed in full.
+		if !force && len(items) == 1 && qualifier == "" && strings.EqualFold(items[0].Text, prefix) {
+			e.acVisible = false
+			return
+		}
+
 		if len(items) > 0 {
 			e.acItems = items
 			e.acSelected = 0
@@ -1149,14 +671,11 @@ func (e *SQLEditor) triggerAutocomplete() {
 
 // scrollAutocomplete adjusts acOffset so the selected item stays visible.
 func (e *SQLEditor) scrollAutocomplete() {
-	// Use a generous estimate (10) for the scroll window. The exact
-	// visible count is computed in drawAutocomplete, but we need a
-	// reasonable window here so the user can see scrolling happening.
-	// Any minor mismatch at boundaries is corrected in drawAutocomplete.
-	w := 10
-	if w > len(e.acItems) {
-		w = len(e.acItems)
-	}
+	// Use a generous estimate for the scroll window. The exact visible count
+	// is computed in drawAutocomplete, but we need a reasonable window here so
+	// the user can see scrolling happening. Any minor mismatch at boundaries is
+	// corrected in drawAutocomplete.
+	w := min(editorPopupRows, len(e.acItems))
 	if e.acSelected < e.acOffset {
 		e.acOffset = e.acSelected
 	}
@@ -1165,47 +684,58 @@ func (e *SQLEditor) scrollAutocomplete() {
 	}
 }
 
-// cursorByteOffset returns the byte offset of the cursor in the full text.
-func (e *SQLEditor) cursorByteOffset() int {
-	offset := 0
-	for i := 0; i < e.cy && i < len(e.lines); i++ {
-		offset += len(e.lines[i]) + 1 // +1 for newline
+// acceptCompletion replaces the word in front of the cursor with the selected
+// item. This also works when there is no word yet, as after "table.".
+func (e *SQLEditor) acceptCompletion() {
+	defer e.hideAutocomplete()
+
+	if e.acSelected < 0 || e.acSelected >= len(e.acItems) {
+		return
 	}
-	offset += e.cx
-	return offset
+
+	stmt, pos := sqlstmt.Text(e.GetText(), e.ed.CursorOffset())
+	prefix := extractPrefix(stmt, pos)
+
+	e.ed.Complete(len(prefix), e.acItems[e.acSelected].Text)
+	e.syncMode()
 }
 
-func (e *SQLEditor) acceptCompletion() {
-	if e.acSelected < 0 || e.acSelected >= len(e.acItems) {
-		e.acVisible = false
-		return
-	}
-	e.pushUndo()
-	completion := e.acItems[e.acSelected].Text
+// ---------------------------------------------------------------------------
+// Highlighting
+// ---------------------------------------------------------------------------
 
-	// Find start of current word
-	text := e.GetText()
-	cursorPos := e.cursorByteOffset()
-	prefix := extractPrefix(text, cursorPos)
-	if prefix == "" {
-		e.acVisible = false
+// highlight tokenizes the whole buffer when it changed since the last frame.
+// Tokenizing everything at once keeps block comments and strings that span
+// lines correct, and drawing a frame stays cheap.
+func (e *SQLEditor) highlight(fg, bg tcell.Color) {
+	rev := e.ed.Revision()
+	if e.hlValid && e.hlRev == rev && e.hlFg == fg && e.hlBg == bg {
 		return
 	}
 
-	// Replace the prefix with the completion
-	prefixLen := len(prefix)
-	suffix := ""
-	if e.cx >= prefixLen {
-		suffix = e.lines[e.cy][e.cx:]
-		e.lines[e.cy] = e.lines[e.cy][:e.cx-prefixLen]
-	} else {
-		e.lines[e.cy] = e.lines[e.cy][e.cx:]
+	e.hlStyles = tokenizeSQL(e.ed.Text(), fg, bg)
+
+	lines := e.ed.Lines()
+	e.hlStarts = e.hlStarts[:0]
+	offset := 0
+	for _, line := range lines {
+		e.hlStarts = append(e.hlStarts, offset)
+		offset += len([]rune(line)) + 1
 	}
 
-	// Insert the completion text
-	e.lines[e.cy] += completion + suffix
-	e.cx = len(e.lines[e.cy]) - len(suffix)
-	e.acVisible = false
+	e.hlValid, e.hlRev, e.hlFg, e.hlBg = true, rev, fg, bg
+}
+
+// lineStyles returns the styles of the runes of line row.
+func (e *SQLEditor) lineStyles(row, runes int) []tcell.Style {
+	if row >= len(e.hlStarts) {
+		return nil
+	}
+	start := e.hlStarts[row]
+	if start >= len(e.hlStyles) {
+		return nil
+	}
+	return e.hlStyles[start:min(start+runes, len(e.hlStyles))]
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,259 +753,228 @@ func (e *SQLEditor) Draw(screen tcell.Screen) {
 
 	// Reserve bottom line for status bar
 	statusY := y + height - 1
-	textHeight := height - 1
-	if textHeight < 1 {
-		textHeight = 1
-	}
+	textHeight := max(height-1, 1)
 
-	// Ensure cursor is visible
-	e.scrollToCursor()
+	e.ed.SetPageSize(textHeight)
+	e.scrollToCursor(width, textHeight)
 
 	// Default colors
 	defaultFg := app.Styles.PrimaryTextColor
 	defaultBg := app.Styles.PrimitiveBackgroundColor
+	e.highlight(defaultFg, defaultBg)
+
+	lines := e.ed.Lines()
 
 	// Draw text lines
 	for lineIdx := 0; lineIdx < textHeight; lineIdx++ {
-		bufIdx := e.oy + lineIdx
-		if bufIdx >= len(e.lines) {
-			// Draw empty line
-			e.drawLineText(screen, x, y+lineIdx, width, "", 0, defaultFg, defaultBg)
+		row := e.oy + lineIdx
+		if row >= len(lines) {
+			e.drawLineText(screen, x, y+lineIdx, width, "", nil, defaultFg, defaultBg)
 			continue
 		}
 
-		// Get syntax highlighting for this line
-		lineText := e.lines[bufIdx]
+		line := lines[row]
+		e.drawLineText(screen, x, y+lineIdx, width, line, e.lineStyles(row, len([]rune(line))), defaultFg, defaultBg)
 
-		// Check if this line is within visual selection
-		inSelection := false
-		selStart, selEnd := 0, 0
-		if e.selecting && e.cy != e.selCY {
-			sl, sc, el, ec := e.getSelectionRange()
-			if bufIdx > sl && bufIdx < el {
-				inSelection = true
-				selStart = 0
-				selEnd = len(lineText)
-			} else if bufIdx == sl {
-				inSelection = true
-				selStart = sc
-				selEnd = len(lineText)
-			} else if bufIdx == el {
-				inSelection = true
-				selStart = 0
-				selEnd = ec
-			}
-		} else if e.selecting && e.cy == e.selCY {
-			sl, sc, el, ec := e.getSelectionRange()
-			if bufIdx == sl && bufIdx == el {
-				inSelection = true
-				selStart = sc
-				selEnd = ec
-			}
-		}
-
-		// Visual line mode: entire line is selected
-		if e.vimMode == VimModeVisualLine && e.selecting {
-			sl, _, el, _ := e.getSelectionRange()
-			if bufIdx >= sl && bufIdx <= el {
-				inSelection = true
-				selStart = 0
-				selEnd = len(lineText)
-			}
-		}
-
-		e.drawLineText(screen, x, y+lineIdx, width, lineText, e.ox, defaultFg, defaultBg)
-
-		// Draw selection highlight
-		if inSelection {
-			e.drawSelection(screen, x, y+lineIdx, width, lineText, selStart, selEnd, e.ox)
+		if from, to, newline, ok := e.ed.SelectionSpan(row); ok {
+			e.drawSelection(screen, x, y+lineIdx, width, line, from, to, newline)
 		}
 	}
 
-	// Draw cursor
-	if e.state.isFocused {
-		cursorScreenX := x - e.ox + visibleLen(e.lines[e.cy][:min(e.cx, len(e.lines[e.cy]))], e.tabWidth)
-		cursorScreenY := y + e.cy - e.oy
-		if cursorScreenY >= y && cursorScreenY < statusY && cursorScreenX >= x && cursorScreenX < x+width {
-			screen.ShowCursor(cursorScreenX, cursorScreenY)
-		}
+	cursorRow, cursorCol := e.ed.Cursor()
+	cursorScreenX := x - e.ox + visibleLen(lines[cursorRow][:min(cursorCol, len(lines[cursorRow]))], editorTabWidth)
+	cursorScreenY := y + cursorRow - e.oy
+
+	if e.HasFocus() {
+		e.drawCursorLine(screen, x, cursorScreenY, width, y, statusY, defaultBg)
+		e.drawCursor(screen, cursorScreenX, cursorScreenY, x, y, width, statusY, cursorCol >= len(lines[cursorRow]))
 	}
+
+	e.drawWhichKey(screen, x, y, width, textHeight)
 
 	// Draw status bar
-	e.drawStatusBar(screen, x, statusY, width, defaultFg, defaultBg)
+	e.drawStatusBar(screen, x, statusY, width)
 
 	// Draw autocomplete popup
 	if e.acVisible && len(e.acItems) > 0 {
-		e.drawAutocomplete(screen, x, y, width, textHeight, defaultFg, defaultBg)
+		e.drawAutocomplete(screen, x, y, width, textHeight, cursorScreenX, cursorScreenY)
 	}
 }
 
-func (e *SQLEditor) drawLineText(screen tcell.Screen, x, y, width int, lineText string, ox int, defaultFg, defaultBg tcell.Color) {
-	if lineText == "" {
-		// Draw spaces for empty line
-		for i := 0; i < width; i++ {
-			style := tcell.StyleDefault.Foreground(defaultFg).Background(defaultBg)
-			screen.SetContent(x+i, y, ' ', nil, style)
-		}
-		return
-	}
+func (e *SQLEditor) drawLineText(screen tcell.Screen, x, y, width int, lineText string, styles []tcell.Style, defaultFg, defaultBg tcell.Color) {
+	defaultStyle := tcell.StyleDefault.Foreground(defaultFg).Background(defaultBg)
 
-	line := []rune(lineText)
-	// Pre-compute syntax highlighting styles
-	lineStyles := tokenizeSQL(lineText, defaultFg, defaultBg)
-
-	// Clip to scroll offset
-	startRune := 0
-	visOffset := 0
-	for visOffset < ox && startRune < len(line) {
-		w := runeWidth(line[startRune])
-		if visOffset+w > ox {
+	col := -e.ox // display column of the next rune, relative to the left edge
+	for i, ch := range []rune(lineText) {
+		if col >= width {
 			break
 		}
-		visOffset += w
-		startRune++
-	}
 
-	col := 0
-	for i := startRune; i < len(line) && col < width; i++ {
-		ch := line[i]
+		style := defaultStyle
+		if i < len(styles) {
+			style = styles[i]
+		}
 
 		if ch == '\t' {
-			tabStop := e.tabWidth - ((col) % e.tabWidth)
-			for t := 0; t < tabStop && col < width; t++ {
-				style := tcell.StyleDefault.Foreground(defaultFg).Background(defaultBg)
-				if i < len(lineStyles) {
-					style = lineStyles[i]
+			next := col + editorTabWidth - ((col + e.ox) % editorTabWidth)
+			for ; col < next; col++ {
+				if col >= 0 && col < width {
+					screen.SetContent(x+col, y, ' ', nil, style)
 				}
-				screen.SetContent(x+col, y, ' ', nil, style)
-				col++
 			}
-		} else {
-			style := tcell.StyleDefault.Foreground(defaultFg).Background(defaultBg)
-			if i < len(lineStyles) {
-				style = lineStyles[i]
-			}
-			screen.SetContent(x+col, y, ch, nil, style)
-			col++
+			continue
 		}
+
+		w := max(runeWidth(ch), 1)
+		if col >= 0 && col+w <= width {
+			screen.SetContent(x+col, y, ch, nil, style)
+		}
+		col += w
 	}
 
 	// Fill remaining line with spaces
-	for col < width {
-		style := tcell.StyleDefault.Foreground(defaultFg).Background(defaultBg)
-		screen.SetContent(x+col, y, ' ', nil, style)
-		col++
+	for col = max(col, 0); col < width; col++ {
+		screen.SetContent(x+col, y, ' ', nil, defaultStyle)
 	}
 }
 
-func (e *SQLEditor) drawSelection(screen tcell.Screen, x, y, width int, lineText string, selStart, selEnd int, ox int) {
-	// Handle empty lines: select from start to width
-	if lineText == "" {
-		for col := 0; col < width; col++ {
-			mainc, combc, style, _ := screen.GetContent(x+col, y)
-			screen.SetContent(x+col, y, mainc, combc, style.Background(app.Styles.EditorSelectionColor))
-		}
-		return
+// drawSelection highlights the selected byte range [from, to) of a line.
+func (e *SQLEditor) drawSelection(screen tcell.Screen, x, y, width int, lineText string, from, to int, newline bool) {
+	from = min(from, len(lineText))
+	to = min(to, len(lineText))
+
+	startCol := visibleLen(lineText[:from], editorTabWidth) - e.ox
+	endCol := visibleLen(lineText[:to], editorTabWidth) - e.ox
+	if newline {
+		// The line break is part of the selection: show it as one extra cell.
+		endCol++
 	}
 
-	// Calculate visible column positions
-	line := []rune(lineText)
-
-	selVisStart := 0
-	selVisEnd := 0
-	visCol := 0
-
-	for i := 0; i < len(line) && (i < selEnd || selEnd < 0); i++ {
-		if i == selStart {
-			selVisStart = visCol
-		}
-		if i == selEnd {
-			selVisEnd = visCol
-			break
-		}
-		visCol += runeWidth(line[i])
-	}
-	if selEnd >= len(line) {
-		selVisEnd = visCol
-	}
-
-	startCol := selVisStart - ox
-	endCol := selVisEnd - ox
-
-	if startCol < 0 {
-		startCol = 0
-	}
-	if endCol > width {
-		endCol = width
-	}
-
-	for col := startCol; col < endCol; col++ {
+	for col := max(startCol, 0); col < min(endCol, width); col++ {
 		mainc, combc, style, _ := screen.GetContent(x+col, y)
 		screen.SetContent(x+col, y, mainc, combc, style.Background(app.Styles.EditorSelectionColor))
 	}
 }
 
-func (e *SQLEditor) drawStatusBar(screen tcell.Screen, x, y, width int, _, _ tcell.Color) {
-	modeText := e.vimMode.String()
-	posText := "Ln " + itoa(e.cy+1) + ", Col " + itoa(cursorDisplayCol(e.lines, e.cy, e.cx, e.tabWidth)+1)
-
-	statusBg := app.Styles.EditorStatusBarBackgroundColor
-	statusFg := app.Styles.EditorStatusBarTextColor
-
-	// Clear status line
-	for i := 0; i < width; i++ {
-		style := tcell.StyleDefault.Foreground(statusFg).Background(statusBg)
-		screen.SetContent(x+i, y, ' ', nil, style)
+// drawCursorLine gives the line of the cursor its own background. Text that
+// has a background of its own, such as a selection, keeps it.
+func (e *SQLEditor) drawCursorLine(screen tcell.Screen, left, cursorY, width, top, statusY int, defaultBg tcell.Color) {
+	lineBg := app.Styles.EditorCursorLineColor
+	if lineBg == defaultBg || cursorY < top || cursorY >= statusY {
+		return
 	}
 
-	// Draw mode text
-	for i, ch := range modeText {
-		if i >= width {
-			break
+	for x := left; x < left+width; x++ {
+		mainc, combc, style, _ := screen.GetContent(x, cursorY)
+		if _, bg, _ := style.Decompose(); bg == defaultBg {
+			screen.SetContent(x, cursorY, mainc, combc, style.Background(lineBg))
 		}
-		style := tcell.StyleDefault.Foreground(statusFg).Background(statusBg)
-		screen.SetContent(x+i, y, ch, nil, style)
-	}
-
-	// Draw position text (right-aligned)
-	posStart := width - len(posText)
-	if posStart < 0 {
-		posStart = 0
-	}
-	for i, ch := range posText {
-		col := posStart + i
-		if col >= width {
-			break
-		}
-		style := tcell.StyleDefault.Foreground(statusFg).Background(statusBg)
-		screen.SetContent(x+col, y, ch, nil, style)
 	}
 }
 
-func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height int, _, _ tcell.Color) {
+// drawCursor shows the cursor, and its shape tells the mode. Insert mode uses
+// the terminal's own cursor as a thin vertical bar, so it sits between two
+// characters and hides none of them. Normal and Visual mode draw a block as a
+// cell of their own, which stays visible whatever the terminal does with its
+// cursor.
+func (e *SQLEditor) drawCursor(screen tcell.Screen, cursorX, cursorY, left, top, width, statusY int, atLineEnd bool) {
+	if cursorX < left || cursorX >= left+width || cursorY < top || cursorY >= statusY {
+		screen.HideCursor()
+		return
+	}
+
+	if e.ed.Mode() == vimedit.Insert {
+		screen.SetCursorStyle(tcell.CursorStyleSteadyBar)
+		screen.ShowCursor(cursorX, cursorY)
+		return
+	}
+
+	screen.HideCursor()
+
+	mainc, combc, style, _ := screen.GetContent(cursorX, cursorY)
+	if atLineEnd || mainc == 0 {
+		mainc, combc = ' ', nil
+	}
+
+	if cursor := app.Styles.EditorCursorColor; cursor != tcell.ColorDefault {
+		style = style.Background(cursor).Foreground(app.Styles.ContrastSecondaryTextColor)
+	} else {
+		style = style.Reverse(true)
+	}
+	screen.SetContent(cursorX, cursorY, mainc, combc, style)
+}
+
+// modeColor is the badge color of a mode in the status bar.
+func modeColor(mode VimMode) tcell.Color {
+	switch mode {
+	case VimModeNormal:
+		return app.Styles.SQLKeywordColor
+	case VimModeVisual, VimModeVisualLine:
+		return app.Styles.SQLNumberColor
+	default:
+		return app.Styles.SQLStringColor
+	}
+}
+
+func (e *SQLEditor) drawStatusBar(screen tcell.Screen, x, y, width int) {
+	row, col := e.ed.Cursor()
+	posText := "Ln " + itoa(row+1) + ", Col " + itoa(cursorDisplayCol(e.ed.Lines(), row, col, editorTabWidth)+1)
+
+	statusBg := app.Styles.EditorStatusBarBackgroundColor
+	statusFg := app.Styles.EditorStatusBarTextColor
+	barStyle := tcell.StyleDefault.Foreground(statusFg).Background(statusBg)
+
+	// Clear status line
+	for i := 0; i < width; i++ {
+		screen.SetContent(x+i, y, ' ', nil, barStyle)
+	}
+
+	// Mode badge, then the keys of an unfinished command such as "2d"
+	badge := " " + e.vimMode.label() + " "
+	badgeStyle := tcell.StyleDefault.Foreground(app.Styles.PrimitiveBackgroundColor).Background(modeColor(e.vimMode)).Bold(true)
+	col = 0
+	for _, ch := range badge {
+		if col >= width {
+			break
+		}
+		screen.SetContent(x+col, y, ch, nil, badgeStyle)
+		col++
+	}
+
+	for _, ch := range " " + e.ed.Pending() {
+		if col >= width {
+			break
+		}
+		screen.SetContent(x+col, y, ch, nil, barStyle.Bold(true))
+		col++
+	}
+
+	// Draw position text (right-aligned)
+	posStart := max(width-len(posText), 0)
+	if posStart < col {
+		return
+	}
+	for i, ch := range posText {
+		screen.SetContent(x+posStart+i, y, ch, nil, barStyle)
+	}
+}
+
+func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height, cursorX, cursorY int) {
 	if len(e.acItems) == 0 {
 		return
 	}
 
 	// Calculate popup position: near the cursor, but avoid overflow
-	cursorScreenX := x - e.ox + visibleLen(e.lines[e.cy][:min(e.cx, len(e.lines[e.cy]))], e.tabWidth)
-	popupX := cursorScreenX
+	popupX := cursorX
 	if popupX+30 > x+width {
-		popupX = x + width - 30
-		if popupX < x {
-			popupX = x
-		}
+		popupX = max(x+width-30, x)
 	}
 
 	// Determine how many popup items fit within the editor's vertical space
-	cursorLine := y + e.cy - e.oy
-	spaceBelow := y + height - cursorLine - 1 // rows from cursor+1 to editor bottom
-	spaceAbove := cursorLine - y              // rows from editor top to cursor-1
+	spaceBelow := y + height - cursorY - 1 // rows from cursor+1 to editor bottom
+	spaceAbove := cursorY - y              // rows from editor top to cursor-1
 
-	wanted := 10
-	if wanted > len(e.acItems) {
-		wanted = len(e.acItems)
-	}
+	wanted := min(editorPopupRows, len(e.acItems))
 	need := wanted + 2 // items + top/bottom borders
 
 	var maxItems int
@@ -1484,32 +983,21 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height in
 	if need <= spaceBelow {
 		// All requested items fit below the cursor
 		maxItems = wanted
-		popupY = cursorLine + 1
+		popupY = cursorY + 1
 	} else if need <= spaceAbove {
 		// All requested items fit above the cursor
 		maxItems = wanted
-		popupY = cursorLine - need
+		popupY = cursorY - need
 	} else {
 		// Neither side fits all items — use the side with more room
 		if spaceBelow >= spaceAbove {
-			maxItems = spaceBelow - 2
-			if maxItems < 1 {
-				maxItems = 1
-			}
-			popupY = cursorLine + 1
+			maxItems = max(spaceBelow-2, 1)
+			popupY = cursorY + 1
 		} else {
-			maxItems = spaceAbove - 2
-			if maxItems < 1 {
-				maxItems = 1
-			}
-			popupY = cursorLine - (maxItems + 2)
-			if popupY < y {
-				popupY = y
-			}
+			maxItems = max(spaceAbove-2, 1)
+			popupY = max(cursorY-(maxItems+2), y)
 		}
-		if maxItems > len(e.acItems) {
-			maxItems = len(e.acItems)
-		}
+		maxItems = min(maxItems, len(e.acItems))
 	}
 
 	// Keep the scroll window in sync with the actual visible item count
@@ -1529,18 +1017,13 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height in
 	maxWidth := 0
 	for i := e.acOffset; i < e.acOffset+maxItems; i++ {
 		item := e.acItems[i]
-		w := visibleLen(item.Text, e.tabWidth)
+		w := visibleLen(item.Text, editorTabWidth)
 		if item.Description != "" {
-			w += 3 + visibleLen(item.Description, e.tabWidth) // " - desc"
+			w += 3 + visibleLen(item.Description, editorTabWidth) // " - desc"
 		}
-		if w > maxWidth {
-			maxWidth = w
-		}
+		maxWidth = max(maxWidth, w)
 	}
-	maxWidth = min(maxWidth+2, width-2)
-	if maxWidth < 10 {
-		maxWidth = 10
-	}
+	maxWidth = max(min(maxWidth+2, width-2), 10)
 	popupWidth := maxWidth + 2  // border
 	popupHeight := maxItems + 2 // border
 
@@ -1551,7 +1034,7 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height in
 
 	// Draw popup border and background
 	borderStyle := tcell.StyleDefault.Foreground(app.Styles.AutocompleteTextColor).Background(app.Styles.AutocompleteBackgroundColor)
-	contentStyle := tcell.StyleDefault.Foreground(app.Styles.AutocompleteTextColor).Background(app.Styles.AutocompleteBackgroundColor)
+	contentStyle := borderStyle
 	selectedBg := app.Styles.AutocompleteSelectedColor
 
 	for py := 0; py < popupHeight; py++ {
@@ -1595,21 +1078,21 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height in
 			}
 
 			// Draw item text
+			text := []rune(item.Text)
+			desc := []rune(item.Description)
 			textX := px - 1
-			if textX < len(item.Text) {
-				ch := rune(item.Text[textX])
-				screen.SetContent(sx, sy, ch, nil, itemStyle)
+			if textX < len(text) {
+				screen.SetContent(sx, sy, text[textX], nil, itemStyle)
 			} else if item.Description != "" {
-				descStart := len(item.Text) + 1
+				descStart := len(text) + 1
 				if textX == descStart {
 					screen.SetContent(sx, sy, ' ', nil, itemStyle)
 				} else if textX == descStart+1 {
 					screen.SetContent(sx, sy, '-', nil, itemStyle.Foreground(app.Styles.AutocompleteSeparatorColor))
 				} else if textX > descStart+2 {
 					descIdx := textX - descStart - 3
-					if descIdx < len(item.Description) {
-						ch := rune(item.Description[descIdx])
-						screen.SetContent(sx, sy, ch, nil, itemStyle.Foreground(app.Styles.AutocompleteDescriptionColor))
+					if descIdx < len(desc) {
+						screen.SetContent(sx, sy, desc[descIdx], nil, itemStyle.Foreground(app.Styles.AutocompleteDescriptionColor))
 					} else {
 						screen.SetContent(sx, sy, ' ', nil, itemStyle)
 					}
@@ -1627,73 +1110,56 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height in
 // Scroll management
 // ---------------------------------------------------------------------------
 
-func (e *SQLEditor) scrollToCursor() {
-	_, _, width, height := e.GetInnerRect()
+// editorSideStep is how many columns one tick of the touchpad moves the text.
+const editorSideStep = 4
+
+// scrollSideways moves the view of the text to the left (negative) or to the
+// right, and leaves the cursor where it is.
+func (e *SQLEditor) scrollSideways(columns int) {
+	widest := 0
+	for _, line := range e.ed.Lines() {
+		widest = max(widest, visibleLen(line, editorTabWidth))
+	}
+
+	e.ox = min(max(e.ox+columns, 0), max(widest-1, 0))
+	e.sideways = true
+}
+
+func (e *SQLEditor) scrollToCursor(width, textHeight int) {
+	lines := e.ed.Lines()
+	row, col := e.ed.Cursor()
 
 	// Vertical scroll
-	if e.cy < e.oy {
-		e.oy = e.cy
+	if row < e.oy {
+		e.oy = row
 	}
-	if e.cy >= e.oy+height-2 { // -2 for status bar and border
-		e.oy = e.cy - height + 3
+	if row >= e.oy+textHeight {
+		e.oy = row - textHeight + 1
 	}
-	if e.oy < 0 {
-		e.oy = 0
+	e.oy = min(max(e.oy, 0), max(len(lines)-textHeight, 0))
+	if row < e.oy || row >= e.oy+textHeight {
+		e.oy = max(row-textHeight+1, 0)
 	}
 
-	// Horizontal scroll
-	cursorDisplayCol := visibleLen(e.lines[e.cy][:min(e.cx, len(e.lines[e.cy]))], e.tabWidth)
-	if cursorDisplayCol < e.ox {
-		e.ox = max(0, cursorDisplayCol-2)
+	// Horizontal scroll, keeping a few columns of context around the cursor
+	if e.sideways {
+		return
 	}
-	if cursorDisplayCol >= e.ox+width-1 {
-		e.ox = cursorDisplayCol - width + 2
+
+	margin := min(4, width/4)
+	cursorCol := visibleLen(lines[row][:min(col, len(lines[row]))], editorTabWidth)
+	if cursorCol < e.ox+margin {
+		e.ox = max(cursorCol-margin, 0)
 	}
-	if e.ox < 0 {
-		e.ox = 0
+	if cursorCol >= e.ox+width-margin {
+		e.ox = cursorCol - width + margin + 1
 	}
+	e.ox = max(e.ox, 0)
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-func (e *SQLEditor) clampCursor() {
-	if e.cy < 0 {
-		e.cy = 0
-	}
-	if e.cy >= len(e.lines) {
-		e.cy = len(e.lines) - 1
-	}
-	if e.cx < 0 {
-		e.cx = 0
-	}
-	if e.cx > len(e.lines[e.cy]) {
-		e.cx = len(e.lines[e.cy])
-	}
-}
-
-func splitLines(text string) []string {
-	if text == "" {
-		return []string{""}
-	}
-	return strings.Split(text, "\n")
-}
-
-func copyLines(src []string) []string {
-	dst := make([]string, len(src))
-	copy(dst, src)
-	return dst
-}
-
-func firstNonWhitespace(s string) int {
-	for i, ch := range s {
-		if ch != ' ' && ch != '\t' {
-			return i
-		}
-	}
-	return len(s)
-}
 
 func cursorDisplayCol(lines []string, cy, cx, tabWidth int) int {
 	if cy < 0 || cy >= len(lines) {
@@ -1702,15 +1168,7 @@ func cursorDisplayCol(lines []string, cy, cx, tabWidth int) int {
 	if cx > len(lines[cy]) {
 		cx = len(lines[cy])
 	}
-	col := 0
-	for _, ch := range lines[cy][:cx] {
-		if ch == '\t' {
-			col += tabWidth - (col % tabWidth)
-		} else {
-			col++
-		}
-	}
-	return col
+	return visibleLen(lines[cy][:cx], tabWidth)
 }
 
 func itoa(n int) string {

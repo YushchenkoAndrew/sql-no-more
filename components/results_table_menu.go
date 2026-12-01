@@ -98,7 +98,7 @@ func (menu *ResultsTableMenu) SetBlur() {
 }
 
 func (menu *ResultsTableMenu) SetFocus() {
-	menu.SetBorderColor(app.Styles.PrimaryTextColor)
+	menu.SetBorderColor(app.Styles.ActiveBorderColor)
 
 	for i, item := range menu.MenuItems {
 		if i+1 == menu.GetSelectedOption() {

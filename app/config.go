@@ -35,6 +35,7 @@ func defaultConfig() *Config {
 			TreeWidth:                    30,
 			JSONViewerWordWrap:           false,
 			EnterOpensJSONViewer:         false,
+			EnterRunsQuery:               true,
 			ConfirmOnQuit:                true,
 			MaxOpenConnections:           models.DefaultMaxOpenConnections,
 			MaxIdleConnections:           models.DefaultMaxIdleConnections,
@@ -464,6 +465,10 @@ func marshalConnectionConfig(connection models.Connection) (map[string]any, erro
 // otherwise to the global config.
 func (c *Config) SaveThemePreset(preset string) error {
 	theme := &ThemeConfig{Preset: preset}
+	if c.Theme != nil {
+		// Picking a preset does not turn the transparency off.
+		theme.Transparent = c.Theme.Transparent
+	}
 	if err := saveConfigKey(c.activeConfigFile(), "theme", theme); err != nil {
 		return err
 	}

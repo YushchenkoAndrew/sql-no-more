@@ -23,6 +23,7 @@ import (
 	"github.com/jorgerojas26/lazysql/helpers"
 	"github.com/jorgerojas26/lazysql/helpers/logger"
 	"github.com/jorgerojas26/lazysql/internal/history"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 	"github.com/jorgerojas26/lazysql/internal/telemetry"
 	"github.com/jorgerojas26/lazysql/lib"
 	"github.com/jorgerojas26/lazysql/models"
@@ -64,6 +65,18 @@ type ResultsTableState struct {
 	metadataMu                sync.RWMutex
 	referencingTables         [][]string
 	referencingTablesError    error
+
+	// Cells selected sideways in one row (v), and the text last searched for.
+	colRangeActive bool
+	colRangeAnchor int
+	colRangeRow    int
+	colRangeCells  map[int]rowCellPresentation
+	searchQuery    string
+	// searchFull holds every row while the results are narrowed by a search.
+	searchFull [][]string
+	// searchGeneration numbers the changes of the search, so only the last of
+	// a quick series of keys is applied.
+	searchGeneration int
 }
 
 // rowCellPresentation retains the full rendering state that SetBackgroundColor
@@ -178,6 +191,9 @@ type ResultsTable struct {
 	exportMu        sync.Mutex
 	activeExport    *csvExportRun
 	columnView      *visibleColumnContent
+	// searchHost holds the results of the SQL editor tab; the search bar of
+	// "/" is added to it.
+	searchHost *tview.Flex
 }
 
 func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver drivers.Driver, home *Home, connectionIdentifier string, connectionURL string, readOnly bool) *ResultsTable {
@@ -251,10 +267,15 @@ func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver
 	table.SetInputCapture(table.tableInputCapture)
 	table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
 
-	table.SetSelectionChangedFunc(func(row, _ int) {
+	table.SetSelectionChangedFunc(func(row, column int) {
 		table.previewRowRange(row)
+		table.previewColumnRange(row, column)
 		if table.GetShowSidebar() {
-			go table.UpdateSidebar()
+			// Selection changes are reported on the UI goroutine. Building the
+			// sidebar there keeps it in step with the key that moved the
+			// selection; a goroutine per key repeat raced with drawing and
+			// could finish out of order.
+			table.UpdateSidebar()
 		}
 	})
 
@@ -314,15 +335,19 @@ func (table *ResultsTable) WithEditor() *ResultsTable {
 	table.Editor = editor
 	editor.SetQueryCancelFunc(table.CancelActiveQuery)
 	editor.SetColumnCompletionLoader(table.requestEditorColumns)
+	editor.SetOnLeave(table.leaveEditor)
 
 	table.Wrapper.Clear()
 
-	table.Wrapper.AddItem(editor, 12, 0, true)
+	table.Wrapper.AddItem(editor, 14, 0, true)
 	table.SetBorder(true)
+	table.SetTitle(" [^j] Results ")
+	table.SetTitleAlign(tview.AlignLeft)
 
 	tableWrapper := tview.NewFlex().SetDirection(tview.FlexColumnCSS)
 	tableWrapper.AddItem(table, 0, 1, false)
 	tableWrapper.AddItem(table.Pagination, 3, 0, false)
+	table.searchHost = tableWrapper
 
 	resultsInfoWrapper := tview.NewFlex().SetDirection(tview.FlexColumnCSS)
 	resultsInfoText := tview.NewTextView()
@@ -666,6 +691,14 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 		table.cancelRowRange()
 		return nil
 	}
+	if event.Key() == tcell.KeyEscape && table.state.colRangeActive {
+		table.cancelColumnRange()
+		return nil
+	}
+	if event.Key() == tcell.KeyEscape && table.state.searchFull != nil {
+		table.clearSearch()
+		return nil
+	}
 	if event.Key() == tcell.KeyEscape && (table.CancelActiveQuery() || table.CancelExport()) {
 		return nil
 	}
@@ -743,6 +776,10 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 		}
 	case commands.Search:
 		table.search()
+	case commands.NextFoundNode:
+		table.searchStep(1)
+	case commands.PreviousFoundNode:
+		table.searchStep(-1)
 	}
 
 	if rowCount == 1 || colCount == 0 {
@@ -868,6 +905,22 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 	} else if command == commands.ReverseForeignKeyJump {
 		table.handleReverseForeignKeyJump(selectedRowIndex)
 		return nil
+	} else if command == commands.ColumnRange {
+		if table.state.colRangeActive {
+			table.cancelColumnRange()
+		} else if selectedRowIndex > 0 {
+			table.startColumnRange(selectedRowIndex, selectedColumnIndex)
+		}
+		return nil
+	} else if command == commands.Analyze {
+		table.openAnalyze(table.analyzedQuery())
+		return nil
+	} else if command == commands.UpdateQuery {
+		table.openUpdateQuery(selectedRowIndex, selectedColumnIndex)
+		return nil
+	} else if command == commands.DeleteQuery {
+		table.openDeleteQuery(selectedRowIndex)
+		return nil
 	} else if command == commands.RowRange {
 		if table.state.rangeAnchor != 0 {
 			table.cancelRowRange()
@@ -891,7 +944,12 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 	} else if command == commands.Copy {
 		clipboard := lib.NewClipboard()
 
-		if len(table.state.markedRows) > 0 {
+		if table.state.colRangeActive {
+			if err := clipboard.Write(table.columnRangeToText(selectedRowIndex, selectedColumnIndex)); err != nil {
+				table.SetError(err.Error(), nil)
+			}
+			table.cancelColumnRange()
+		} else if len(table.state.markedRows) > 0 {
 			if err := clipboard.Write(table.markedRowsToText()); err != nil {
 				table.SetError(err.Error(), nil)
 			}
@@ -1020,7 +1078,10 @@ func (table *ResultsTable) RemoveHighlightTable() {
 	table.SetBorderColor(app.Styles.InverseTextColor)
 	table.SetBordersColor(app.Styles.InverseTextColor)
 	table.SetTitleColor(app.Styles.InverseTextColor)
-	table.UpdateRowsColor(app.Styles.InverseTextColor, tview.Styles.InverseTextColor)
+	// The data stays readable and the selection stays visible, only quieter:
+	// a table that does not have focus must not compete with the one that has.
+	table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.GraphicsColor).Foreground(tview.Styles.PrimaryTextColor))
+	table.UpdateRowsColor(app.Styles.ActiveBorderColor, tview.Styles.PrimaryTextColor)
 }
 
 func (table *ResultsTable) RemoveHighlightAll() {
@@ -1034,10 +1095,11 @@ func (table *ResultsTable) RemoveHighlightAll() {
 }
 
 func (table *ResultsTable) HighlightTable() {
-	table.SetBorderColor(app.Styles.PrimaryTextColor)
+	table.SetBorderColor(app.Styles.ActiveBorderColor)
 	table.SetBordersColor(app.Styles.PrimaryTextColor)
-	table.SetTitleColor(app.Styles.PrimaryTextColor)
-	table.UpdateRowsColor(app.Styles.PrimaryTextColor, tview.Styles.PrimaryTextColor)
+	table.SetTitleColor(app.Styles.ActiveBorderColor)
+	table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
+	table.UpdateRowsColor(app.Styles.ActiveBorderColor, tview.Styles.PrimaryTextColor)
 }
 
 func (table *ResultsTable) HighlightAll() {
@@ -1139,19 +1201,30 @@ func (table *ResultsTable) subscribeToEditorChanges() {
 				go table.runEditorDMLQuery(ctx, run, query)
 			}
 
-		case eventSQLEditorEscape:
-			// The editor invokes CancelActiveQuery directly for an active query.
-			// This event remains the normal focus/unfocus path when no query is
-			// active.
+		case eventSQLEditorAnalyze:
+			query := stateChange.Value.(string)
 			App.QueueUpdateDraw(func() {
-				table.SetIsFiltering(false)
-				App.SetFocus(table)
-				table.HighlightTable()
-				table.Editor.SetBlur()
-				table.SetInputCapture(table.tableInputCapture)
+				table.openAnalyze(query)
 			})
+
+		case eventSQLEditorEscape:
+			// The editor invokes CancelActiveQuery directly for an active query
+			// and leaves through its leave callback, so this event is only a
+			// fallback for editors without one.
+			App.QueueUpdateDraw(table.leaveEditor)
 		}
 	}
+}
+
+// leaveEditor hands focus from the SQL editor to the results table. The editor
+// calls it from inside the Escape key event, so the next key already goes to
+// the table.
+func (table *ResultsTable) leaveEditor() {
+	table.SetIsFiltering(false)
+	App.SetFocus(table)
+	table.HighlightTable()
+	table.Editor.SetBlur()
+	table.SetInputCapture(table.tableInputCapture)
 }
 
 func leadingQueryVerb(query string) string {
@@ -1694,12 +1767,24 @@ func (table *ResultsTable) GetPrimaryKeySort() string {
 // Setters
 
 func (table *ResultsTable) SetRecords(rows [][]string) {
+	// New rows are not the ones that were searched.
+	table.state.searchFull = nil
+	table.state.searchQuery = ""
 	table.state.records = rows
 	if table.Editor != nil && len(rows) > 0 {
 		table.state.editorResultAvailable = true
 	}
 	table.UpdateRows(rows)
 	table.colorChangedCells()
+	table.stylePlan()
+}
+
+// scrollColumns moves the view of the table by columns to the left (negative)
+// or to the right, and leaves the selection where it is.
+func (table *ResultsTable) scrollColumns(delta int) {
+	row, column := table.GetOffset()
+	column = min(max(column+delta, 0), max(table.GetColumnCount()-1, 0))
+	table.SetOffset(row, column)
 }
 
 func (table *ResultsTable) SetColumns(columns [][]string) {
@@ -2519,6 +2604,363 @@ func (table *ResultsTable) SetCellColor(rowIndex int, colIndex int, color tcell.
 	table.GetCell(rowIndex, colIndex).SetBackgroundColor(color)
 }
 
+// startColumnRange begins selecting cells sideways in a row.
+func (table *ResultsTable) startColumnRange(row, col int) {
+	table.state.colRangeActive = true
+	table.state.colRangeAnchor = col
+	table.state.colRangeRow = row
+	table.previewColumnRange(row, col)
+}
+
+// previewColumnRange paints the cells between the anchor and the cursor. The
+// selection belongs to one row: leaving the row ends it.
+func (table *ResultsTable) previewColumnRange(row, col int) {
+	if !table.state.colRangeActive {
+		return
+	}
+
+	if row != table.state.colRangeRow {
+		table.cancelColumnRange()
+		return
+	}
+
+	table.restoreColumnRangeCells()
+	table.state.colRangeCells = map[int]rowCellPresentation{}
+
+	start, end := table.state.colRangeAnchor, col
+	if start > end {
+		start, end = end, start
+	}
+
+	for c := start; c <= end && c < table.GetColumnCount(); c++ {
+		cell := table.GetCell(row, c)
+		if cell == nil {
+			continue
+		}
+
+		table.state.colRangeCells[c] = rowCellPresentation{cell.Style, cell.BackgroundColor, cell.Transparent}
+		cell.SetBackgroundColor(app.Styles.TableMarkedColor)
+	}
+}
+
+func (table *ResultsTable) restoreColumnRangeCells() {
+	for col, original := range table.state.colRangeCells {
+		if cell := table.GetCell(table.state.colRangeRow, col); cell != nil {
+			cell.Style = original.style
+			cell.BackgroundColor = original.background
+			cell.Transparent = original.transparent
+		}
+	}
+	table.state.colRangeCells = nil
+}
+
+func (table *ResultsTable) cancelColumnRange() {
+	table.restoreColumnRangeCells()
+	table.state.colRangeActive = false
+}
+
+// selectedColumns is the columns that commands act on in the cursor's row:
+// the sideways selection when there is one, otherwise the cursor's column.
+func (table *ResultsTable) selectedColumns(col int) []int {
+	if !table.state.colRangeActive {
+		return []int{col}
+	}
+
+	start, end := table.state.colRangeAnchor, col
+	if start > end {
+		start, end = end, start
+	}
+
+	columns := make([]int, 0, end-start+1)
+	for c := start; c <= end && c < table.GetColumnCount(); c++ {
+		columns = append(columns, c)
+	}
+
+	return columns
+}
+
+// columnRangeToText renders the sideways selection as tab separated values.
+func (table *ResultsTable) columnRangeToText(row, col int) string {
+	values := []string{}
+	for _, c := range table.selectedColumns(col) {
+		values = append(values, table.getRawCellValue(row, c))
+	}
+
+	return strings.Join(values, "\t")
+}
+
+// queryTarget is the table that the rows on the screen come from, which is
+// what an UPDATE or a DELETE of them has to name.
+type queryTarget struct {
+	database    string
+	table       string
+	primaryKeys []string
+}
+
+// withQueryTarget finds the table of the rows on the screen and calls use with
+// it on the UI goroutine. The records of a table know their table. The result
+// of a query is only known by its SELECT: of the tables it names, the one whose
+// primary key is in the result and that holds the given columns is the table
+// of the rows. That is asked of the database, off the UI goroutine.
+func (table *ResultsTable) withQueryTarget(columns []string, use func(target queryTarget)) {
+	if table.Home == nil {
+		return
+	}
+
+	if table.Editor == nil {
+		if table.Menu == nil || table.Menu.GetSelectedOption() != 1 || table.GetTableName() == "" {
+			table.SetError("Open the records of a table to make this query", nil)
+			return
+		}
+
+		use(queryTarget{database: table.GetDatabaseName(), table: table.GetTableName(), primaryKeys: table.GetPrimaryKeyColumnNames()})
+		return
+	}
+
+	refs := sqlstmt.Tables(table.state.lastEditorQuery)
+	records := table.GetRecords()
+	if len(refs) == 0 || len(records) == 0 {
+		table.SetError("The rows are not from a SELECT on a table, so there is no table to make this query for", nil)
+		return
+	}
+
+	database := table.state.lastEditorDatabase
+	if database == "" {
+		database = table.GetDatabaseName()
+	}
+	headers := records[0]
+
+	go func() {
+		ctx := app.App.Context()
+
+		var found *queryTarget
+		for _, ref := range refs[:min(len(refs), maxQueryTables)] {
+			target, ok := table.queryTargetOf(ref, database)
+			if !ok {
+				continue
+			}
+
+			keys, err := table.DBDriver.GetPrimaryKeyColumnNames(ctx, target.database, target.table)
+			if err != nil || len(keys) == 0 || !containsAll(headers, keys) {
+				continue
+			}
+
+			if len(columns) > 0 {
+				rows, err := table.DBDriver.GetTableColumns(ctx, target.database, target.table)
+				if err != nil || !containsAll(editorColumnNames(rows), columns) {
+					continue
+				}
+			}
+
+			target.primaryKeys = keys
+			found = &target
+			break
+		}
+
+		// One table without its key in the result: the row itself is the key.
+		if found == nil && len(refs) == 1 {
+			if target, ok := table.queryTargetOf(refs[0], database); ok {
+				found = &target
+			}
+		}
+
+		App.QueueUpdateDraw(func() {
+			if found == nil {
+				table.SetError("None of the tables of this query has its primary key in the result: add the key column (id) to the SELECT", nil)
+				return
+			}
+
+			use(*found)
+		})
+	}()
+}
+
+// maxQueryTables is how many tables of a query are looked at.
+const maxQueryTables = 8
+
+// queryTargetOf names a table of a query the way the driver wants it: with its
+// schema for the databases that have them, or with the database for the ones
+// that do not.
+func (table *ResultsTable) queryTargetOf(ref sqlstmt.Ref, database string) (queryTarget, bool) {
+	if !table.DBDriver.UseSchemas() {
+		if ref.Schema != "" {
+			database = ref.Schema
+		}
+		return queryTarget{database: database, table: ref.Name}, true
+	}
+
+	schema := ref.Schema
+	if schema == "" {
+		schema = defaultSchema(table.DBDriver.GetProvider())
+	}
+	if schema == "" {
+		return queryTarget{}, false
+	}
+
+	return queryTarget{database: database, table: schema + "." + ref.Name}, true
+}
+
+// containsAll reports whether every one of wanted is in names.
+func containsAll(names, wanted []string) bool {
+	for _, name := range wanted {
+		if !slices.Contains(names, name) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// defaultSchema is the schema a table without one is in.
+func defaultSchema(provider string) string {
+	switch provider {
+	case drivers.DriverPostgres:
+		return "public"
+	case drivers.DriverMSSQL:
+		return "dbo"
+	}
+
+	return ""
+}
+
+// openUpdateQuery opens a new SQL editor tab with an UPDATE statement for the
+// row of the cursor. It sets the selected cells (the cursor's cell without a
+// selection) to their current values, so only the values are left to change.
+// The statement is made by the driver, like the ones of pending changes.
+func (table *ResultsTable) openUpdateQuery(row, col int) {
+	records := table.GetRecords()
+	if row <= 0 || row >= len(records) {
+		return
+	}
+
+	headers, rowValues := records[0], records[row]
+
+	values := []models.CellValue{}
+	for _, c := range table.selectedColumns(col) {
+		value := models.CellValue{
+			Type:             models.String,
+			Value:            table.getRawCellValue(row, c),
+			Column:           table.GetColumnNameByIndex(c),
+			TableColumnIndex: c,
+			TableRowIndex:    row,
+		}
+
+		if reference, ok := table.GetCell(row, c).GetReference().(string); ok {
+			switch reference {
+			case "NULL&":
+				value.Type = models.Null
+			case "EMPTY&":
+				value.Type = models.Empty
+			case "DEFAULT&":
+				value.Type = models.Default
+			}
+		}
+
+		values = append(values, value)
+	}
+
+	columns := make([]string, 0, len(values))
+	for _, value := range values {
+		columns = append(columns, value.Column)
+	}
+
+	table.withQueryTarget(columns, func(target queryTarget) {
+		query, err := table.DBDriver.DMLChangeToQueryString(models.DBDMLChange{
+			Type:           models.DMLUpdateType,
+			Database:       target.database,
+			Table:          target.table,
+			Values:         values,
+			PrimaryKeyInfo: primaryKeyInfo(headers, rowValues, target.primaryKeys),
+		})
+		if err != nil {
+			table.SetError(err.Error(), nil)
+			return
+		}
+
+		table.cancelColumnRange()
+		table.Home.openQueryTab("UPDATE "+target.table, formatUpdateQuery(query))
+	})
+}
+
+// openDeleteQuery opens a new SQL editor tab with a DELETE statement for the
+// row of the cursor, or for the rows of the selection or the marked rows. The
+// statement is only written; it is the person who runs it.
+func (table *ResultsTable) openDeleteQuery(row int) {
+	records := table.GetRecords()
+	if row <= 0 || row >= len(records) {
+		return
+	}
+
+	rows := []int{row}
+	switch {
+	case table.state.rangeAnchor != 0:
+		start, end := table.state.rangeAnchor, table.state.rangeEnd
+		if start > end {
+			start, end = end, start
+		}
+		rows = rows[:0]
+		for r := start; r <= end; r++ {
+			rows = append(rows, r)
+		}
+	case len(table.state.markedRows) > 0:
+		rows = rows[:0]
+		for r := range table.state.markedRows {
+			rows = append(rows, r)
+		}
+		slices.Sort(rows)
+	}
+
+	rows = slices.DeleteFunc(rows, func(r int) bool { return r <= 0 || r >= len(records) })
+	if len(rows) == 0 {
+		return
+	}
+
+	headers := records[0]
+	picked := make([][]string, 0, len(rows))
+	for _, r := range rows {
+		picked = append(picked, records[r])
+	}
+
+	table.withQueryTarget(nil, func(target queryTarget) {
+		queries := make([]string, 0, len(picked))
+		for _, values := range picked {
+			query, err := table.DBDriver.DMLChangeToQueryString(models.DBDMLChange{
+				Type:           models.DMLDeleteType,
+				Database:       target.database,
+				Table:          target.table,
+				PrimaryKeyInfo: primaryKeyInfo(headers, values, target.primaryKeys),
+			})
+			if err != nil {
+				table.SetError(err.Error(), nil)
+				return
+			}
+
+			queries = append(queries, formatDeleteQuery(query))
+		}
+
+		table.cancelRowRange()
+		table.Home.openQueryTab("DELETE "+target.table, strings.Join(queries, "\n\n"))
+	})
+}
+
+// formatUpdateQuery puts SET and WHERE of an UPDATE statement on their own
+// lines and ends it with a semicolon.
+func formatUpdateQuery(query string) string {
+	query = strings.TrimSuffix(strings.TrimSpace(query), ";")
+
+	setAt := strings.Index(query, " SET ")
+	if setAt < 0 {
+		return query + ";"
+	}
+
+	head, rest := query[:setAt], query[setAt+len(" SET "):]
+	if whereAt := strings.LastIndex(rest, " WHERE "); whereAt >= 0 {
+		return head + "\nSET " + rest[:whereAt] + "\nWHERE " + rest[whereAt+len(" WHERE "):] + ";"
+	}
+
+	return head + "\nSET " + rest + ";"
+}
+
 // toggleRowMark adds or removes a row from the selection used by Copy.
 // The header row (index 0) can never be marked.
 func (table *ResultsTable) toggleRowMark(rowIndex int) {
@@ -2601,6 +3043,7 @@ func (table *ResultsTable) cancelRowRange() {
 // clearRowMarks drops every marked row and visual range on rebuild.
 func (table *ResultsTable) clearRowMarks() {
 	table.cancelRowRange()
+	table.cancelColumnRange()
 	table.state.markedRows = map[int]bool{}
 }
 
@@ -2714,10 +3157,7 @@ func (table *ResultsTable) duplicateRow() {
 
 func (table *ResultsTable) search() {
 	if table.Editor != nil {
-		App.SetFocus(table.Editor)
-		table.Editor.Highlight()
-		table.RemoveHighlightTable()
-		table.SetIsFiltering(true)
+		table.openResultSearch()
 		return
 	}
 

@@ -66,8 +66,9 @@ const (
 	eventSidebarCommitEditing string = "CommitEditingSidebar"
 	eventSidebarError         string = "ErrorSidebar"
 
-	eventSQLEditorQuery  string = "Query"
-	eventSQLEditorEscape string = "Escape"
+	eventSQLEditorQuery   string = "Query"
+	eventSQLEditorEscape  string = "Escape"
+	eventSQLEditorAnalyze string = "Analyze"
 
 	eventResultsTableFiltering string = "FilteringResultsTable"
 

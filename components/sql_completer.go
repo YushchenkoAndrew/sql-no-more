@@ -135,6 +135,20 @@ func (a *Autocompleter) GetCompletions(prefix string, tableHint string) []Comple
 	return results
 }
 
+// All returns what can be typed without any prefix: the columns of the hinted
+// table, then the table names and the keywords.
+func (a *Autocompleter) All(tableHint string) []CompletionItem {
+	var items []CompletionItem
+
+	if tableHint != "" {
+		items = append(items, a.columns[strings.ToLower(tableHint)]...)
+	}
+	items = append(items, a.tables...)
+	items = append(items, a.keywords...)
+
+	return items
+}
+
 // GetAllCompletions returns all known keywords, tables, and column names
 // matching the prefix, in order of relevance.
 func (a *Autocompleter) GetAllCompletions(prefix string) []CompletionItem {

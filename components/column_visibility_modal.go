@@ -104,7 +104,7 @@ func NewColumnVisibilityModal(columns, hidden []string, onApply func([]string) e
 		AddItem(cancel, 12, 0, false).
 		AddItem(nil, 0, 1, false)
 	picker.panel.Box = tview.NewBox()
-	picker.panel.SetBorder(true).SetBorderColor(app.Styles.PrimaryTextColor).SetBorderPadding(0, 0, 1, 1)
+	picker.panel.SetBorder(true).SetBorderColor(app.Styles.ActiveBorderColor).SetBorderPadding(0, 0, 1, 1)
 	picker.panel.
 		AddItem(picker.search, 1, 0, false).
 		AddItem(picker.list, 0, 1, true).

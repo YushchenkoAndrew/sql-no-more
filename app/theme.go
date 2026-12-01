@@ -10,7 +10,7 @@ import (
 )
 
 // DefaultThemePreset is the preset used when [theme] has no Preset.
-const DefaultThemePreset = "default"
+const DefaultThemePreset = "sqlit"
 
 // ThemeConfig is the [theme] section of the config file.
 type ThemeConfig struct {
@@ -20,14 +20,19 @@ type ThemeConfig struct {
 	// names listed in Theme.colors, values are anything tcell.GetColor
 	// accepts (a color name, "#RRGGBB" or "default").
 	Colors map[string]string `toml:"Colors,omitempty"`
+	// Transparent leaves the main background unpainted, so the background
+	// (and the opacity) of the terminal shows through.
+	Transparent bool `toml:"Transparent,omitempty"`
 }
 
 type Theme struct {
 	tview.Theme
 
 	SidebarTitleBorderColor tcell.Color
-	ErrorColor              tcell.Color
-	ReadOnlyColor           tcell.Color
+	// Border of the focused pane, the other panes use BorderColor/InverseTextColor.
+	ActiveBorderColor tcell.Color
+	ErrorColor        tcell.Color
+	ReadOnlyColor     tcell.Color
 
 	// Background of rows/cells with pending changes in the results table.
 	TableChangeColor tcell.Color
@@ -35,7 +40,11 @@ type Theme struct {
 	TableDeleteColor tcell.Color
 	TableMarkedColor tcell.Color
 
-	EditorSelectionColor           tcell.Color
+	EditorSelectionColor tcell.Color
+	// Background of the line with the cursor, and the Normal mode cursor
+	// (default: the text colors swapped).
+	EditorCursorLineColor          tcell.Color
+	EditorCursorColor              tcell.Color
 	EditorStatusBarBackgroundColor tcell.Color
 	EditorStatusBarTextColor       tcell.Color
 
@@ -78,6 +87,7 @@ func (t *Theme) colors() map[string]*tcell.Color {
 		"ContrastSecondaryText":  &t.ContrastSecondaryTextColor,
 
 		"SidebarTitleBorder": &t.SidebarTitleBorderColor,
+		"ActiveBorder":       &t.ActiveBorderColor,
 		"Error":              &t.ErrorColor,
 		"ReadOnly":           &t.ReadOnlyColor,
 
@@ -87,6 +97,8 @@ func (t *Theme) colors() map[string]*tcell.Color {
 		"TableMarked": &t.TableMarkedColor,
 
 		"EditorSelection":           &t.EditorSelectionColor,
+		"EditorCursorLine":          &t.EditorCursorLineColor,
+		"EditorCursor":              &t.EditorCursorColor,
 		"EditorStatusBarBackground": &t.EditorStatusBarBackgroundColor,
 		"EditorStatusBarText":       &t.EditorStatusBarTextColor,
 
@@ -176,6 +188,9 @@ func NewTheme(cfg ThemeConfig) (*Theme, error) {
 	}
 	if err := theme.set(cfg.Colors); err != nil {
 		return nil, err
+	}
+	if cfg.Transparent {
+		theme.PrimitiveBackgroundColor = tcell.ColorDefault
 	}
 	return theme, nil
 }

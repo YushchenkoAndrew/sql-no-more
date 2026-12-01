@@ -100,6 +100,16 @@ const (
 	ForeignKeyJump
 
 	ColumnVisibility
+
+	// Panes
+	FocusEditor
+	FocusResults
+	ExpandNode
+	CollapseNode
+	ColumnRange
+	UpdateQuery
+	DeleteQuery
+	Analyze
 )
 
 func (c Command) String() string {
@@ -268,6 +278,22 @@ func (c Command) String() string {
 		return "ForeignKeyJump"
 	case ColumnVisibility:
 		return "ColumnVisibility"
+	case FocusEditor:
+		return "FocusEditor"
+	case FocusResults:
+		return "FocusResults"
+	case ExpandNode:
+		return "ExpandNode"
+	case CollapseNode:
+		return "CollapseNode"
+	case ColumnRange:
+		return "ColumnRange"
+	case UpdateQuery:
+		return "UpdateQuery"
+	case DeleteQuery:
+		return "DeleteQuery"
+	case Analyze:
+		return "Analyze"
 	}
 
 	return "Unknown"

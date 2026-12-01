@@ -353,6 +353,17 @@ func (t *TabbedPane) GetTabByReference(reference string) *Tab {
 	return tab
 }
 
+// Contains reports whether tab is one of the tabs that are open.
+func (t *TabbedPane) Contains(tab *Tab) bool {
+	for open := t.state.FirstTab; open != nil; open = open.NextTab {
+		if open == tab {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (t *TabbedPane) GetLength() int {
 	return t.state.Length
 }
