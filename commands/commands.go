@@ -110,6 +110,7 @@ const (
 	UpdateQuery
 	DeleteQuery
 	Analyze
+	PreviewData
 )
 
 func (c Command) String() string {
@@ -294,6 +295,8 @@ func (c Command) String() string {
 		return "DeleteQuery"
 	case Analyze:
 		return "Analyze"
+	case PreviewData:
+		return "PreviewData"
 	}
 
 	return "Unknown"

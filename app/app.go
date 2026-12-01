@@ -30,6 +30,11 @@ type Application struct {
 	// Set before Run; invoked only on the UI event loop.
 	OnUpdateRequest func()
 
+	// OnSidewaysWheel is called, on the UI event loop, for a turn of the wheel
+	// to the side (a touchpad swipe, or the wheel with Ctrl held) at the cell
+	// (x, y). Set before Run.
+	OnSidewaysWheel func(x, y int, right bool)
+
 	onQuitRequestMu sync.RWMutex
 	onQuitRequest   func()
 

@@ -69,5 +69,9 @@ func MainPages() *tview.Pages {
 	// interrupt signal leave without asking.
 	app.App.SetOnThemePickerRequest(showThemePicker)
 
+	// The terminal library does not know the wheel to the side; the terminal
+	// layer picks it up and it is handled here.
+	app.App.OnSidewaysWheel = scrollSidewaysFront
+
 	return mainPages
 }

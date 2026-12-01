@@ -133,6 +133,8 @@ sql-no-more --config ./my.toml   # another config file
 | `/` `n` `N` | fuzzy search · next · previous match |
 | `v` `V` | select columns · rows |
 | `y` | copy |
+| `p` (or `Ctrl-Shift-V`, if your terminal passes it on) | preview the data: an `EXPLAIN` result as a tree (slowest step marked), rows as Markdown; `y` copies it, `w` toggles wrap |
+| `z` `Z` | JSON preview of the cell · row, or of everything selected with `v` / `V`. Arrays of more than 10 items start folded: `Enter` folds / opens, `E` / `C` open / fold all, `j` `k` move; `y` copies all of it, `w` toggles wrap |
 | `c` `d` | `UPDATE` · `DELETE` query in a new tab |
 | `D` | mark the row deleted (`Ctrl-S` applies) |
 | `Ctrl-A` | explain the query |
@@ -163,7 +165,7 @@ Presets: `sqlit` (default), `lazygit`, `default`, `light`, `dracula`, `gruvbox-d
 | --- | --- |
 | `Ctrl-Enter` types a new line | The terminal cannot tell it from Enter (GNOME Terminal and other VTE ones, Konsole). Use `Alt-Enter`, `Ctrl-R` or `F5`. kitty, foot, ghostty, wezterm, alacritty, iTerm2, xterm and tmux (`extended-keys on`) work. |
 | The terminal acts oddly after a crash | Run `reset`. `SQL_NO_MORE_PLAIN_KEYS=1` turns the extended key protocol off. |
-| Touchpad swipe does not scroll | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log`, swipe, and look for `mouse` lines. A `scroll-left` / `scroll-right` line means the terminal sends the swipe; with only `scroll-up` / `scroll-down` it does not, and `Ctrl` + wheel or `h` / `l` still move. |
+| Touchpad swipe or `Ctrl` + wheel does not scroll | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log`, swipe, and look for `mouse` lines. A `scroll-left-raw` / `scroll-right-raw` line means the terminal sent it and the app got it (the `modifiers` field of that line is the terminal's own button code: 66 / 67 for a swipe, 80 / 81 for `Ctrl` + wheel). No line at all means the terminal did not send it. `h` / `l` always move. |
 | A key does nothing | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log` shows what the terminal sends. |
 | Keys feel slow | `SQL_NO_MORE_LATENCY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.jsonl` logs every key that takes over 16 ms to draw. |
 | Nix: hash mismatch | `nix run .#update-vendor-hash`, then commit `nix/vendor-hash`. |

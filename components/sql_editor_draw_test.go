@@ -142,13 +142,14 @@ func TestEditorScrollsSidewaysAndStaysThere(t *testing.T) {
 
 	editor.scrollSideways(editorSideStep)
 	editor.Draw(screen)
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, "4567") {
+	moved := "0123456789"[editorSideStep : editorSideStep+4]
+	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, moved) {
 		t.Fatalf("row = %q, want the text moved by %d columns", got, editorSideStep)
 	}
 
 	// Drawing again must not snap the view back to the cursor.
 	editor.Draw(screen)
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, "4567") {
+	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, moved) {
 		t.Fatalf("row = %q, the view came back to the cursor", got)
 	}
 

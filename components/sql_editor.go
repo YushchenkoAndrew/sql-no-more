@@ -1115,7 +1115,7 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height, c
 // ---------------------------------------------------------------------------
 
 // editorSideStep is how many columns one tick of the touchpad moves the text.
-const editorSideStep = 4
+const editorSideStep = 1
 
 // scrollSideways moves the view of the text to the left (negative) or to the
 // right, and leaves the cursor where it is.

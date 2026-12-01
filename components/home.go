@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -26,6 +27,7 @@ type Home struct {
 	RightWrapper         *tview.Flex
 	MainContent          *tview.Flex
 	leftWrapperVisible   bool
+	sideways             sidewaysPacer
 	treePinned           bool
 	treeWidth            int
 	HelpStatus           HelpStatus
@@ -156,6 +158,8 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 			home.focusRightWrapper()
 		}
 	})
+
+	homesByPage.Store(home.Flex, home)
 
 	mainPages.AddPage(connection.URL, home, true, false)
 	return home
@@ -770,7 +774,10 @@ func scrollActionName(action tview.MouseAction) string {
 
 // sidewaysScroll tells whether a mouse action scrolls to the side, and which
 // way. A touchpad sends the left and right wheel; for a mouse with a plain
-// wheel, Ctrl turns the up and down wheel into the same.
+// wheel, Ctrl turns the up and down wheel into the same. The terminal library
+// decodes neither of them from the terminal, so the terminal layer picks them
+// up first (see app.Application.OnSidewaysWheel); this is what is left when
+// that layer is off.
 func sidewaysScroll(action tview.MouseAction, modifiers tcell.ModMask) (right, sideways bool) {
 	switch action {
 	case tview.MouseScrollLeft:
@@ -784,6 +791,39 @@ func sidewaysScroll(action tview.MouseAction, modifiers tcell.ModMask) (right, s
 	}
 
 	return false, false
+}
+
+// homesByPage finds the Home of a page: the page may hold the Flex of the Home
+// alone, not the Home.
+var homesByPage sync.Map // *tview.Flex -> *Home
+
+// frontHome is the Home that is shown, or nil when something else is: the
+// connections, a dialog.
+func frontHome() *Home {
+	if mainPages == nil {
+		return nil
+	}
+
+	_, front := mainPages.GetFrontPage()
+
+	switch page := front.(type) {
+	case *Home:
+		return page
+	case *tview.Flex:
+		if home, ok := homesByPage.Load(page); ok {
+			return home.(*Home)
+		}
+	}
+
+	return nil
+}
+
+// scrollSidewaysFront moves the view of the Home that is shown, for a turn of
+// the wheel to the side that the terminal reported.
+func scrollSidewaysFront(x, y int, right bool) {
+	if home := frontHome(); home != nil {
+		home.scrollSideways(x, y, right)
+	}
 }
 
 // scrollSideways moves what is under the pointer to the side: the text of the
@@ -815,8 +855,12 @@ func (home *Home) scrollSideways(x, y int, right bool) bool {
 	}
 
 	// Anywhere else on the tab the columns move. The pointer may be over a
-	// border or the page bar, which is no reason to do nothing.
-	table.scrollColumns(step)
+	// border or the page bar, which is no reason to do nothing. A column is
+	// wide, so only some of the ticks of a swipe move it.
+	if home.sideways.allow(right, time.Now()) {
+		table.scrollColumns(step)
+	}
+
 	return true
 }
 

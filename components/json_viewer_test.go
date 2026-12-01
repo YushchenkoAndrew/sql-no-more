@@ -2,6 +2,8 @@ package components
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/rivo/tview"
@@ -127,5 +129,36 @@ func TestJSONViewerShowsBracketValuesLiterally(t *testing.T) {
 	want := "{\n  \"region\": [\n    \"x\"\n  ],\n  \"tag\": \"[red]hi\"\n}"
 	if got := viewer.TextView.GetText(true); got != want {
 		t.Errorf("GetText(true) = %q, want %q", got, want)
+	}
+}
+
+func TestFormatJSONRows(t *testing.T) {
+	long := strings.Repeat("long text ", 40) + "<tag> & more"
+
+	tests := []struct {
+		name string
+		rows []map[string]string
+		want string
+	}{
+		{"nothing", nil, "{}"},
+		{"one cell of json", []map[string]string{{"raw": `{"a":1}`}}, "{\n  \"a\": 1\n}"},
+		{"one cell of text keeps its column", []map[string]string{{"name": "bob"}}, "{\n  \"name\": \"bob\"\n}"},
+		{"one row", []map[string]string{{"id": "1", "name": "bob"}}, "{\n  \"id\": 1,\n  \"name\": \"bob\"\n}"},
+		{"cells of many rows are a list", []map[string]string{{"id": "1"}, {"id": "2"}}, "[\n  1,\n  2\n]"},
+		{"rows are a list of objects", []map[string]string{{"a": "1", "b": "x"}, {"a": "2", "b": "y"}}, "[\n  {\n    \"a\": 1,\n    \"b\": \"x\"\n  },\n  {\n    \"a\": 2,\n    \"b\": \"y\"\n  }\n]"},
+		{"long text is whole and not escaped", []map[string]string{{"a": long, "b": "1"}}, "{\n  \"a\": " + strconv.Quote(long) + ",\n  \"b\": 1\n}"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := formatJSONRows(test.rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got != test.want {
+				t.Errorf("got\n%s\nwant\n%s", got, test.want)
+			}
+		})
 	}
 }

@@ -149,6 +149,7 @@ type ResultsTable struct {
 	Filter                 *ResultsTableFilter
 	Error                  *tview.Modal
 	jsonViewer             *JSONViewer
+	previewViewer          *PreviewViewer
 	Pagination             *Pagination
 	Editor                 *SQLEditor
 	EditorPages            *tview.Pages
@@ -256,6 +257,7 @@ func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver
 
 	table.initColumnVisibility()
 	table.jsonViewer = NewJSONViewer(pages)
+	table.previewViewer = NewPreviewViewer(pages)
 
 	// When AppConfig.SidebarOverlay is true, the sidebar is added as a page to the table.Page.
 	// When AppConfig.SidebarOverlay is false, the sidebar is added to the table.SidebarContainer.
@@ -914,6 +916,9 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 		return nil
 	} else if command == commands.Analyze {
 		table.openAnalyze(table.analyzedQuery())
+		return nil
+	} else if command == commands.PreviewData {
+		table.handlePreviewData()
 		return nil
 	} else if command == commands.UpdateQuery {
 		table.openUpdateQuery(selectedRowIndex, selectedColumnIndex)
@@ -2376,6 +2381,67 @@ func (table *ResultsTable) StartEditingCell(row int, col int, callback func(newV
 	App.SetFocus(inputField)
 }
 
+// isPlanResult tells whether the results on the screen are the plan of a query.
+func (table *ResultsTable) isPlanResult() bool {
+	return table.Editor != nil && leadingQueryVerb(table.state.lastEditorQuery) == "EXPLAIN"
+}
+
+// handlePreviewData shows the data as something to read. The plan of a query is
+// drawn as a tree. Rows (the one of the cursor, the selected, the marked) become
+// Markdown. y copies what is shown.
+func (table *ResultsTable) handlePreviewData() {
+	records := table.GetRecords()
+
+	if table.isPlanResult() {
+		style := previewPlanStyle()
+
+		if colored, ok := planPreview(records, style); ok {
+			plain, _ := planPreview(records, plainPlanStyle)
+			table.previewViewer.Show("plan", strings.TrimRight(plain, "\n"), colored, false, table)
+
+			return
+		}
+	}
+
+	selectedRow, selectedCol := table.GetSelection()
+	if selectedRow <= 0 || len(records) == 0 {
+		return
+	}
+
+	rows := table.selectedRowsForJSON(selectedRow)
+
+	// The cells that were selected sideways (v) are the ones to show.
+	columns := make([]int, 0, table.GetColumnCount())
+
+	if table.state.colRangeActive {
+		columns = table.selectedColumns(selectedCol)
+		rows = []int{selectedRow}
+	} else {
+		for i := 0; i < table.GetColumnCount(); i++ {
+			columns = append(columns, i)
+		}
+	}
+
+	headers := make([]string, 0, len(columns))
+	for _, column := range columns {
+		headers = append(headers, table.GetColumnNameByIndex(column))
+	}
+
+	values := make([][]string, 0, len(rows))
+
+	for _, row := range rows {
+		cells := make([]string, 0, len(columns))
+		for _, column := range columns {
+			cells = append(cells, table.getRawCellValue(row, column))
+		}
+
+		values = append(values, cells)
+	}
+
+	markdown := rowsMarkdown(table.GetTableName(), headers, values, rows)
+	table.previewViewer.Show("rows", strings.TrimRight(markdown, "\n"), colorizeMarkdown(markdown), true, table)
+}
+
 func (table *ResultsTable) handleShowJSONViewer(command commands.Command) {
 	selectedRow, selectedCol := table.GetSelection()
 	if selectedRow == 0 { // It's the header
@@ -2388,22 +2454,84 @@ func (table *ResultsTable) handleShowJSONViewer(command commands.Command) {
 		return
 	}
 
-	rowData := make(map[string]string)
+	rows := table.selectedRowsForJSON(selectedRow)
 
-	switch command {
-	case commands.ShowRowJSONViewer:
+	// The cells that were selected sideways (v) are the ones to show.
+	var columns []int
+
+	switch {
+	case table.state.colRangeActive:
+		columns = table.selectedColumns(selectedCol)
+		rows = []int{selectedRow}
+	case command == commands.ShowCellJSONViewer:
+		columns = []int{selectedCol}
+	default:
 		for i := 0; i < table.GetColumnCount(); i++ {
-			columnName := table.GetColumnNameByIndex(i)
-			cellValue := cellText(table.GetCell(selectedRow, i))
-			rowData[columnName] = cellValue
+			columns = append(columns, i)
 		}
-	case commands.ShowCellJSONViewer:
-		columnName := table.GetColumnNameByIndex(selectedCol)
-		cellValue := cellText(table.GetCell(selectedRow, selectedCol))
-		rowData[columnName] = cellValue
 	}
 
-	table.jsonViewer.Show(rowData, table)
+	data := make([]map[string]string, 0, len(rows))
+
+	for _, row := range rows {
+		rowData := make(map[string]string, len(columns))
+
+		for _, column := range columns {
+			rowData[table.GetColumnNameByIndex(column)] = cellText(table.GetCell(row, column))
+		}
+
+		data = append(data, rowData)
+	}
+
+	table.jsonViewer.ShowRows(data, table)
+}
+
+// selectedRowsForJSON is the rows that the JSON viewer shows: the rows of the
+// selection (V), the marked rows, or else the row of the cursor. The inserted
+// rows have no data yet and are left out.
+func (table *ResultsTable) selectedRowsForJSON(cursor int) []int {
+	picked := map[int]bool{}
+
+	if table.state.rangeAnchor != 0 {
+		start, end := table.state.rangeAnchor, table.state.rangeEnd
+		if start > end {
+			start, end = end, start
+		}
+
+		for row := start; row <= end; row++ {
+			picked[row] = true
+		}
+	}
+
+	for row := range table.state.markedRows {
+		picked[row] = true
+	}
+
+	if len(picked) == 0 {
+		picked[cursor] = true
+	}
+
+	rows := make([]int, 0, len(picked))
+
+	for row := range picked {
+		if row <= 0 || row >= table.GetRowCount() {
+			continue
+		}
+
+		if inserted, _ := table.isAnInsertedRow(row); inserted {
+			continue
+		}
+
+		rows = append(rows, row)
+	}
+
+	slices.Sort(rows)
+
+	if len(rows) == 0 {
+		return []int{cursor}
+	}
+
+	return rows
 }
 
 func (table *ResultsTable) CheckIfRowIsInserted(rowID string) bool {

@@ -120,6 +120,7 @@ func (status *HelpStatus) SetStatusOnTableView() {
 		{label: "UPDATE", cmd: commands.UpdateQuery},
 		{label: "DELETE", cmd: commands.DeleteQuery},
 		{label: "Analyze", cmd: commands.Analyze},
+		{label: "Preview", cmd: commands.PreviewData},
 		{label: "Copy", cmd: commands.Copy},
 		{label: "Tabs", key: "[ ]"},
 		{label: "Save", cmd: commands.Save},

@@ -25,6 +25,7 @@ const (
 	pageNameTableEditCell          string = "TableEditCell"
 	pageNameQueryPreviewError      string = "QueryPreviewError"
 	pageNameJSONViewer                    = "json_viewer"
+	pageNamePreviewViewer                 = "preview_viewer"
 
 	// Sidebar
 	pageNameSidebar string = "Sidebar"

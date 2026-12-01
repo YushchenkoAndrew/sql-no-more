@@ -33,7 +33,7 @@ func defaultConfig() *Config {
 			SidebarOverlay:               false,
 			MaxQueryHistoryPerConnection: 100,
 			TreeWidth:                    30,
-			JSONViewerWordWrap:           false,
+			JSONViewerWordWrap:           true,
 			EnterOpensJSONViewer:         false,
 			EnterRunsQuery:               true,
 			ConfirmOnQuit:                false, // the option is no longer read: q quits at once
