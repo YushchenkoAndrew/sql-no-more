@@ -111,6 +111,7 @@ const (
 	DeleteQuery
 	Analyze
 	PreviewData
+	ShowCreateTable
 )
 
 func (c Command) String() string {
@@ -297,6 +298,8 @@ func (c Command) String() string {
 		return "Analyze"
 	case PreviewData:
 		return "PreviewData"
+	case ShowCreateTable:
+		return "ShowCreateTable"
 	}
 
 	return "Unknown"

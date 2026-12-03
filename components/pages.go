@@ -4,6 +4,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/app"
+	"github.com/jorgerojas26/lazysql/lib"
 )
 
 var (
@@ -72,6 +73,7 @@ func MainPages() *tview.Pages {
 	// The terminal library does not know the wheel to the side; the terminal
 	// layer picks it up and it is handled here.
 	app.App.OnSidewaysWheel = scrollSidewaysFront
+	lib.TerminalCopy = app.App.CopyToTerminal
 
 	return mainPages
 }

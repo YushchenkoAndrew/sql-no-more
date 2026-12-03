@@ -945,7 +945,7 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 		}
 		return nil
 	} else if command == commands.CopyRowsAs {
-		table.showCopyRowsAs(selectedRowIndex)
+		table.showCopyRowsAs(selectedRowIndex, selectedColumnIndex, false)
 		return nil
 	} else if command == commands.Copy {
 		clipboard := lib.NewClipboard()
@@ -955,10 +955,10 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 				table.SetError(err.Error(), nil)
 			}
 			table.cancelColumnRange()
-		} else if len(table.state.markedRows) > 0 {
-			if err := clipboard.Write(table.markedRowsToText()); err != nil {
-				table.SetError(err.Error(), nil)
-			}
+		} else if table.Page != nil && selectedRowIndex > 0 {
+			// y asks in which style to copy; the cell is its first line.
+			table.showCopyRowsAs(selectedRowIndex, selectedColumnIndex, true)
+			return nil
 		} else {
 			selectedCell := table.GetCell(selectedRowIndex, selectedColumnIndex)
 			if selectedCell != nil {
@@ -1007,16 +1007,19 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 		return nil
 	}
 
-	if len(table.GetRecords()) > 0 {
-		switch command {
-		case commands.SortDesc:
-			currentColumnName := table.GetColumnNameByIndex(selectedColumnIndex)
+	if len(table.GetRecords()) > 0 && (command == commands.SortDesc || command == commands.SortAsc) {
+		direction := "ASC"
+		if command == commands.SortDesc {
+			direction = "DESC"
+		}
+
+		switch {
+		case table.Editor != nil:
+			// The result of a query has no table to ask for a sorted page.
+			table.sortResults(selectedColumnIndex, direction)
+		case table.GetTableName() != "" && (table.Menu == nil || table.Menu.GetSelectedOption() == 1):
 			table.Pagination.SetOffset(0)
-			table.SetSortedBy(currentColumnName, "DESC")
-		case commands.SortAsc:
-			currentColumnName := table.GetColumnNameByIndex(selectedColumnIndex)
-			table.Pagination.SetOffset(0)
-			table.SetSortedBy(currentColumnName, "ASC")
+			table.SetSortedBy(table.GetColumnNameByIndex(selectedColumnIndex), direction)
 		}
 	}
 

@@ -34,6 +34,8 @@ type TreeState struct {
 
 type Tree struct {
 	DBDriver drivers.Driver
+	// OnShowCreateTable is called with the table that CREATE TABLE is asked for.
+	OnShowCreateTable func(database, schema, table string)
 	*tview.TreeView
 	state               *TreeState
 	Filter              *tview.InputField
@@ -373,6 +375,12 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 			tree.ExpandAll()
 		case commands.Refresh:
 			tree.Refresh(dbName)
+		case commands.ShowCreateTable:
+			if node := tree.GetCurrentNode(); isDataNode(node) && tree.OnShowCreateTable != nil {
+				if data := tree.GetTreeNodeData(node); data.Type == NodeTypeTable {
+					tree.OnShowCreateTable(data.Database, data.Schema, data.Name)
+				}
+			}
 		}
 		return nil
 	})

@@ -41,31 +41,88 @@ func (table *ResultsTable) copyRowIndexes(current int) []int {
 	return valid
 }
 
-func (table *ResultsTable) showCopyRowsAs(current int) {
-	if table.Page == nil || len(table.copyRowIndexes(current)) == 0 {
+// copyOption is a line of the picker: the name shown, the key that picks it,
+// and the format that formatCopyRows knows. The cell has no format of its own.
+type copyOption struct {
+	name   string
+	key    rune
+	format string
+}
+
+const copyFormatCell = "Cell"
+
+// copyOptions lists what the picker offers. withCell puts the value of the
+// cell first, and the rows as plain text after it.
+func copyOptions(withCell bool) []copyOption {
+	var options []copyOption
+
+	if withCell {
+		options = append(options, copyOption{"Cell value", 'v', copyFormatCell})
+		options = append(options, copyOption{"Row as text (tab separated)", 't', "Text"})
+	}
+
+	return append(options,
+		copyOption{"SQL (INSERT)", 's', "SQL"},
+		copyOption{"Markdown", 'm', "Markdown"},
+		copyOption{"JSON", 'j', "JSON"},
+		copyOption{"CSV", 'c', "CSV"},
+	)
+}
+
+// copyPickerTitle says what is about to be copied.
+func copyPickerTitle(rows int) string {
+	if rows == 1 {
+		return " Copy as "
+	}
+
+	return fmt.Sprintf(" Copy %d rows as ", rows)
+}
+
+// showCopyRowsAs asks in which style to copy: the cell, or the row, the marked
+// rows or the selected ones. withCell adds the cell and the plain text.
+func (table *ResultsTable) showCopyRowsAs(current, column int, withCell bool) {
+	rows := len(table.copyRowIndexes(current))
+	if table.Page == nil || rows == 0 {
 		return
 	}
+
+	options := copyOptions(withCell)
+
 	list := tview.NewList().ShowSecondaryText(false)
-	list.SetBorder(true).SetTitle(" Copy rows as ")
+	list.SetBorder(true).SetTitle(copyPickerTitle(rows))
 	list.SetBackgroundColor(app.Styles.PrimitiveBackgroundColor)
 	list.SetBorderColor(app.Styles.ActiveBorderColor)
+	list.SetHighlightFullLine(true)
+	list.SetMainTextColor(app.Styles.PrimaryTextColor)
+	list.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(app.Styles.ContrastSecondaryTextColor))
+
 	closePicker := func() {
 		table.Page.RemovePage(pageNameCopyRowsAs)
 		App.SetFocus(table.Table)
 	}
-	for _, option := range []struct {
-		name string
-		key  rune
-	}{
-		{"SQL", 's'}, {"Markdown", 'm'}, {"JSON", 'j'}, {"CSV", 'c'},
-	} {
-		format := option.name
+
+	for _, option := range options {
+		format := option.format
+
 		list.AddItem(option.name, "", option.key, func() {
-			text, err := table.formatCopyRows(current, format)
+			var text string
+
+			var err error
+
+			if format == copyFormatCell {
+				if cell := table.GetCell(current, column); cell != nil {
+					text = cellText(cell)
+				}
+			} else {
+				text, err = table.formatCopyRows(current, format)
+			}
+
 			closePicker()
+
 			if err == nil {
 				err = lib.NewClipboard().Write(text)
 			}
+
 			if err != nil {
 				table.SetError(err.Error(), nil)
 			} else {
@@ -73,21 +130,26 @@ func (table *ResultsTable) showCopyRowsAs(current int) {
 			}
 		})
 	}
+
 	list.SetDoneFunc(closePicker)
 	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyEscape {
 			closePicker()
+
 			return nil
 		}
+
 		return event
 	})
+
 	modal := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 0, 1, false).
 		AddItem(tview.NewFlex().
 			AddItem(nil, 0, 1, false).
-			AddItem(list, 34, 0, true).
-			AddItem(nil, 0, 1, false), 6, 0, true).
+			AddItem(list, 36, 0, true).
+			AddItem(nil, 0, 1, false), len(options)+2, 0, true).
 		AddItem(nil, 0, 1, false)
+
 	table.Page.AddPage(pageNameCopyRowsAs, modal, true, true)
 	App.SetFocus(list)
 }
@@ -114,6 +176,13 @@ func (table *ResultsTable) formatCopyRows(current int, format string) (string, e
 	}
 
 	switch format {
+	case "Text":
+		lines := make([]string, len(values))
+		for i, row := range values {
+			lines[i] = strings.Join(row, "\t")
+		}
+
+		return strings.Join(lines, "\n"), nil
 	case "CSV":
 		var buf bytes.Buffer
 		writer := csv.NewWriter(&buf)

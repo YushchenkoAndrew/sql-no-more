@@ -197,3 +197,27 @@ func TestCopyRowsAsKeyOpensPicker(t *testing.T) {
 		t.Fatal("Y should show format picker on editor result table")
 	}
 }
+
+func TestCopyOptions(t *testing.T) {
+	plain := copyOptions(false)
+	withCell := copyOptions(true)
+
+	if len(withCell) != len(plain)+2 || withCell[0].format != copyFormatCell {
+		t.Errorf("the cell and the text come first: %v", withCell)
+	}
+
+	keys := map[rune]bool{}
+	for _, option := range withCell {
+		if keys[option.key] {
+			t.Errorf("key %q is on two lines", option.key)
+		}
+
+		keys[option.key] = true
+	}
+}
+
+func TestCopyPickerTitle(t *testing.T) {
+	if copyPickerTitle(1) != " Copy as " || copyPickerTitle(3) != " Copy 3 rows as " {
+		t.Errorf("%q %q", copyPickerTitle(1), copyPickerTitle(3))
+	}
+}

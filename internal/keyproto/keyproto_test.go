@@ -29,6 +29,8 @@ func TestTranslate(t *testing.T) {
 		{"xterm ctrl-shift-v is left alone", "\x1b[27;6;118~", ""},
 		{"kitty ctrl-v", "\x1b[118;5u", "\x16"},
 		{"kitty ctrl-slash", "\x1b[47;5u", "\x1f"},
+		{"kitty ctrl-period", "\x1b[46;5u", "\x1b."},
+		{"xterm ctrl-period", "\x1b[27;5;46~", "\x1b."},
 		{"kitty alt-x", "\x1b[120;3u", "\x1bx"},
 		{"kitty alt-shift-x", "\x1b[120:88;4u", "\x1bX"},
 		{"kitty ctrl-alt-k", "\x1b[107;7u", "\x1b\x0b"},

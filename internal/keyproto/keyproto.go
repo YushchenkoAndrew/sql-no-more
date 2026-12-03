@@ -200,11 +200,17 @@ func legacyKey(code, shifted rune, mods int) []byte {
 
 		if ctrl {
 			control, ok := controlByte(r)
-			if !ok {
+
+			switch {
+			case ok:
+				key = []byte{control}
+			case r == '.':
+				// Ctrl-. has no old form of its own. It becomes Alt-.
+				key = []byte(".")
+				alt = true
+			default:
 				return nil
 			}
-
-			key = []byte{control}
 		} else {
 			key = utf8.AppendRune(nil, r)
 		}

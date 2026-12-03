@@ -92,6 +92,8 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 
 	home.TabbedPane = tabbedPane
 
+	tree.OnShowCreateTable = home.showCreateTable
+
 	qhm := NewQueryHistoryModal(connectionIdentifier, func(selectedQuery string) {
 		home.createOrFocusEditorTab()
 
@@ -583,6 +585,13 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 
 	command := app.Keymaps.Group(app.HomeGroup).Resolve(event)
 	if command == commands.Noop {
+		return event
+	}
+
+	// Ctrl-/ opens the query history, except in the tree, where it shows the
+	// CREATE TABLE of the selected table.
+	if home.FocusedWrapper == focusedWrapperLeft && command == commands.ToggleQueryHistory &&
+		app.Keymaps.Group(app.TreeGroup).Resolve(event) == commands.ShowCreateTable {
 		return event
 	}
 

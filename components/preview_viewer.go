@@ -194,19 +194,9 @@ func (v *PreviewViewer) updateTitle() {
 	v.TextView.SetTitle(tview.Escape(title) + " ")
 }
 
-// copyText puts the text on the clipboard. When there is no clipboard tool the
-// terminal is asked to do it.
+// copyText puts the text on the clipboard (see lib.Clipboard.Write).
 func copyText(text string) error {
-	err := lib.NewClipboard().Write(text)
-	if err == nil {
-		return nil
-	}
-
-	if app.App.CopyToTerminal(text) {
-		return nil
-	}
-
-	return err
+	return lib.NewClipboard().Write(text)
 }
 
 // colored makes a tview style tag around the text.

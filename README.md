@@ -134,6 +134,7 @@ sql-no-more --config ./my.toml   # another config file
 | `j` `k` · `gg` `G` | down · up · first · last node |
 | `l` `h` | open · close a node |
 | `/` · `c` `e` | filter · collapse · expand all |
+| `Ctrl-/` or `D` | open an editor tab with the `CREATE TABLE` of the selected table: all columns, constraints and indexes (PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse). In the tree `Ctrl-/` does this instead of opening the query history |
 
 **Results**
 
@@ -142,7 +143,8 @@ sql-no-more --config ./my.toml   # another config file
 | `/` `n` `N` | fuzzy search · next · previous match |
 | `v` `V` | select columns · rows |
 | `-` `=` | sort the column of the cursor, descending · ascending (`J` `K` too) |
-| `y` | copy |
+| `Space` · `V` | mark a row · select rows downwards (`Space` marks them all). The marks are what `y` copies |
+| `y` `Y` | choose how to copy: the cell as it is, or the row, the marked rows or the selected ones as SQL `INSERT`, Markdown, JSON or CSV (`y` also offers the plain cell and the rows as tab separated text). With `v` selected, `y` copies the cells at once |
 | `p` or `Ctrl-V` | preview the data: an `EXPLAIN` result as a tree (slowest step marked), rows as Markdown; `y` copies it, `w` toggles wrap. `Ctrl-Shift-V` stays the paste of the terminal |
 | `x` | choose the visible columns (saved per table) |
 | `z` `Z` | JSON preview of the cell · row, or of everything selected with `v` / `V`. Arrays of more than 20 items are folded to `[...]`; `c` folds / opens them; `y` copies all of it, `w` toggles wrap |
