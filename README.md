@@ -111,6 +111,7 @@ sql-no-more --config ./my.toml   # another config file
 | --- | --- |
 | `Ctrl-H` `Ctrl-J` `Ctrl-K` `Ctrl-L` | tree · results · editor · editor |
 | `Ctrl-E` | new editor tab |
+| `Ctrl-Z` | maximise the window you are in, and put it back with a second press: the tree takes the whole width; in the tabs the tree is hidden and, in an editor tab, the editor or the results takes the whole tab. The JSON and preview popups fill the screen the same way. Moving to another window ends it |
 | `Ctrl-W` | close the current tab (also while typing in the editor) |
 | `[` `]` | previous · next tab |
 | `Ctrl-C` | quit, no questions |

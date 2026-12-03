@@ -23,6 +23,8 @@ type JSONViewer struct {
 	Pages            *tview.Pages
 	primitiveToFocus tview.Primitive
 	wrapEnabled      bool
+	// full is true while the popup fills the screen (Ctrl-Z).
+	full bool
 
 	// raw is all the JSON, without colors and without folds: what y copies.
 	raw string
@@ -63,6 +65,14 @@ func NewJSONViewer(pages *tview.Pages) *JSONViewer {
 		if command != commands.Copy && jsonViewer.status != "" {
 			jsonViewer.status = ""
 			jsonViewer.updateTitle()
+		}
+
+		if event.Key() == tcell.KeyCtrlZ {
+			jsonViewer.full = !jsonViewer.full
+			layoutLargePopup(jsonViewer.Flex, jsonViewer.TextView, jsonViewer.full)
+			app.App.SetFocus(jsonViewer.TextView)
+
+			return nil
 		}
 
 		if event.Key() == tcell.KeyRune && event.Rune() == 'c' && event.Modifiers()&tcell.ModAlt == 0 && jsonViewer.toggleFold() {

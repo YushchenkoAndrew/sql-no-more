@@ -93,6 +93,7 @@ func (status *HelpStatus) SetStatusOnTree() {
 		{label: "CREATE TABLE", key: "<Ctrl-/> <D>"},
 		{label: "Editor", cmd: commands.FocusEditor},
 		{label: "Results", cmd: commands.FocusResults},
+		{label: "Zoom", cmd: commands.ZoomPane},
 		{label: "Search", cmd: commands.SearchGlobal},
 		{label: "Keybindings", cmd: commands.HelpPopup},
 		{label: "Quit", cmd: commands.Quit},
@@ -109,6 +110,7 @@ func (status *HelpStatus) SetStatusOnEditorView() {
 		{label: "Normal mode", key: "<Esc>"},
 		{label: "Tabs", key: "[ ]"},
 		{label: "Close tab", key: "<Ctrl-W>"},
+		{label: "Zoom", cmd: commands.ZoomPane},
 		{label: "Tree", cmd: commands.MoveLeft},
 	}, app.EditorGroup, app.HomeGroup, app.GlobalGroup)
 }
@@ -125,6 +127,7 @@ func (status *HelpStatus) SetStatusOnTableView() {
 		{label: "Rows", cmd: commands.RowRange},
 		{label: "Copy as", cmd: commands.Copy},
 		{label: "Tabs", key: "[ ]"},
+		{label: "Zoom", cmd: commands.ZoomPane},
 		{label: "Save", cmd: commands.Save},
 		{label: "Keybindings", cmd: commands.HelpPopup},
 	}, app.TableGroup, app.HomeGroup, app.GlobalGroup)

@@ -69,6 +69,7 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Code: tcell.KeyCtrlK}, Cmd: cmd.FocusEditor, Description: "Focus SQL editor"},
 			Bind{Key: Key{Code: tcell.KeyCtrlJ}, Cmd: cmd.FocusResults, Description: "Focus results"},
 			Bind{Key: Key{Code: tcell.KeyCtrlE}, Cmd: cmd.SwitchToEditorView, Description: "Open SQL editor"},
+			Bind{Key: Key{Code: tcell.KeyCtrlZ}, Cmd: cmd.ZoomPane, Description: "Maximise the window in focus (again to put it back)"},
 			Bind{Key: Key{Code: tcell.KeyCtrlS}, Cmd: cmd.Save, Description: "Execute pending changes"},
 			Bind{Key: Key{Char: 'q'}, Cmd: cmd.Quit, Description: "Quit"},
 			Bind{Key: Key{Char: '?'}, Cmd: cmd.HelpPopup, Description: "Help"},

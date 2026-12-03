@@ -45,6 +45,10 @@ type Home struct {
 	// lastEditor is the editor tab that was in use last, the one Ctrl-K and
 	// Ctrl-L go back to from a table.
 	lastEditor *Tab
+	// zoomed is true while one window fills the screen (Ctrl-Z); zoomedTab is
+	// the editor tab that was split in two for it.
+	zoomed    bool
+	zoomedTab *Tab
 }
 
 func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
@@ -583,6 +587,11 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 		table = tab.Content.(*ResultsTable)
 	}
 
+	// The zoom of an editor tab ends with the tab: another one is in front now.
+	if home.zoomed && home.zoomedTab != nil && home.zoomedTab != tab {
+		home.unzoom()
+	}
+
 	command := app.Keymaps.Group(app.HomeGroup).Resolve(event)
 	if command == commands.Noop {
 		return event
@@ -593,6 +602,22 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	if home.FocusedWrapper == focusedWrapperLeft && command == commands.ToggleQueryHistory &&
 		app.Keymaps.Group(app.TreeGroup).Resolve(event) == commands.ShowCreateTable {
 		return event
+	}
+
+	// A popup (the preview, the JSON viewer) zooms itself with Ctrl-Z.
+	if command == commands.ZoomPane {
+		if _, popup := app.App.GetFocus().(*tview.TextView); popup {
+			return event
+		}
+	}
+
+	// Moving around, or changing the layout, ends the zoom first.
+	if home.zoomed {
+		switch command {
+		case commands.MoveLeft, commands.MoveRight, commands.FocusEditor, commands.FocusResults,
+			commands.SwitchToEditorView, commands.ToggleTree, commands.WidenTree, commands.NarrowTree:
+			home.unzoom()
+		}
 	}
 
 	if kind := home.focusKind(); kind != focusPlain && !homeAllowsWhileTyping(kind, command, event) {
@@ -700,6 +725,9 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 		}
 
 		home.QueryHistoryModal.queryHistoryComponent.LoadHistory(home.ConnectionIdentifier)
+		return nil
+	case commands.ZoomPane:
+		home.toggleZoom()
 		return nil
 	case commands.ToggleTree:
 		if table != nil {

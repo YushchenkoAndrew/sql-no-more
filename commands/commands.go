@@ -112,6 +112,7 @@ const (
 	Analyze
 	PreviewData
 	ShowCreateTable
+	ZoomPane
 )
 
 func (c Command) String() string {
@@ -300,6 +301,8 @@ func (c Command) String() string {
 		return "PreviewData"
 	case ShowCreateTable:
 		return "ShowCreateTable"
+	case ZoomPane:
+		return "ZoomPane"
 	}
 
 	return "Unknown"

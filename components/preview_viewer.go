@@ -20,6 +20,8 @@ type PreviewViewer struct {
 	Pages            *tview.Pages
 	primitiveToFocus tview.Primitive
 	wrapEnabled      bool
+	// full is true while the popup fills the screen (Ctrl-Z).
+	full bool
 
 	// raw is the text without colors, which y copies.
 	raw string
@@ -67,6 +69,12 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 		}
 
 		switch {
+		case event.Key() == tcell.KeyCtrlZ:
+			viewer.full = !viewer.full
+			layoutLargePopup(viewer.Flex, viewer.TextView, viewer.full)
+			app.App.SetFocus(viewer.TextView)
+
+			return nil
 		case event.Key() == tcell.KeyEscape, event.Key() == tcell.KeyRune && event.Rune() == 'q',
 			event.Key() == tcell.KeyRune && event.Rune() == 'p', previewKey(event):
 			viewer.Hide()
@@ -90,15 +98,12 @@ func NewPreviewViewer(pages *tview.Pages) *PreviewViewer {
 // largePopup puts a view in the middle of the screen, with a margin of a few
 // cells: about 94% of the width and 92% of the height. The JSON viewer and the
 // preview show text that is wide and long, and the small window of before
-// clipped them.
+// clipped them. Ctrl-Z makes it fill the screen (see layoutLargePopup).
 func largePopup(view tview.Primitive) *tview.Flex {
-	return tview.NewFlex().
-		AddItem(nil, 0, 1, false).
-		AddItem(tview.NewFlex().SetDirection(tview.FlexRow).
-			AddItem(nil, 0, 1, false).
-			AddItem(view, 0, 24, true).
-			AddItem(nil, 0, 1, false), 0, 30, true).
-		AddItem(nil, 0, 1, false)
+	flex := tview.NewFlex()
+	layoutLargePopup(flex, view, false)
+
+	return flex
 }
 
 // showPopup puts the popup in front of all the pages and gives the keyboard to
