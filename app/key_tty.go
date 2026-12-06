@@ -64,30 +64,44 @@ func (t *keyTty) disengage() {
 
 // useExtendedKeys gives the application a terminal that can tell Ctrl-Enter
 // from Enter. When the terminal cannot be opened this way, the application
-// keeps the screen tview makes by itself.
+// keeps the screen tview makes by itself. Either way the screen is paced (see
+// package framepace).
 func (a *Application) useExtendedKeys() {
-	if os.Getenv(plainKeysEnv) != "" {
-		return
+	var (
+		screen tcell.Screen
+		tty    *keyTty
+	)
+
+	if os.Getenv(plainKeysEnv) == "" {
+		if dev, err := tcell.NewDevTty(); err == nil {
+			candidate := &keyTty{Tty: dev, onWheel: a.sidewaysWheel}
+
+			if made, err := tcell.NewTerminfoScreenFromTty(candidate); err == nil {
+				screen, tty = made, candidate
+			} else {
+				_ = dev.Close()
+			}
+		}
 	}
 
-	dev, err := tcell.NewDevTty()
-	if err != nil {
-		return
-	}
+	if screen == nil {
+		made, err := tcell.NewScreen()
+		if err != nil {
+			return
+		}
 
-	tty := &keyTty{Tty: dev, onWheel: a.sidewaysWheel}
-
-	screen, err := tcell.NewTerminfoScreenFromTty(tty)
-	if err != nil {
-		_ = dev.Close()
-		return
+		screen = made
 	}
 
 	// tview starts the screen it is given, but turns the mouse and bracketed
 	// paste on only for the ones it makes itself.
-	a.SetScreen(screen)
+	a.SetScreen(a.pace(screen))
 	screen.EnableMouse()
 	screen.EnablePaste()
+
+	if tty == nil {
+		return
+	}
 
 	a.keyTty = tty
 	a.SetAfterDrawFunc(func(screen tcell.Screen) {
@@ -113,8 +127,29 @@ func (a *Application) sidewaysWheel(wheel keyproto.Wheel) {
 		return
 	}
 
+	// The ticks wait in a queue and are taken in the order they came, all that
+	// are there at once, for one frame. A goroutine for each of them could
+	// run out of order, and the view would jitter.
+	a.wheelMu.Lock()
+	a.wheelQueue = append(a.wheelQueue, wheel)
+	schedule := !a.wheelScheduled
+	a.wheelScheduled = true
+	a.wheelMu.Unlock()
+
+	if !schedule {
+		return
+	}
+
 	go a.QueueUpdateDraw(func() {
-		handler(wheel.X, wheel.Y, wheel.Right)
+		a.wheelMu.Lock()
+		ticks := a.wheelQueue
+		a.wheelQueue = nil
+		a.wheelScheduled = false
+		a.wheelMu.Unlock()
+
+		for _, tick := range ticks {
+			handler(tick.X, tick.Y, tick.Right)
+		}
 	})
 }
 

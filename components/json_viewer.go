@@ -111,7 +111,7 @@ func (v *JSONViewer) ShowRows(rows []map[string]string, focus tview.Primitive) {
 	if err != nil {
 		v.raw = ""
 		v.tree = nil
-		v.TextView.SetText(tview.Escape(fmt.Sprintf("Error: %v", err)))
+		v.TextView.SetText(escapeText(fmt.Sprintf("Error: %v", err)))
 	} else {
 		v.raw = text
 		v.tree = newJSONTree(jsonData(rows))
@@ -132,16 +132,16 @@ func (v *JSONViewer) renderTree() {
 	var text strings.Builder
 
 	for _, line := range v.tree.lines {
-		text.WriteString(colorizeJSON(tview.Escape(line.head)))
+		text.WriteString(colorizeJSON(escapeText(line.head)))
 
 		if line.dots != "" {
 			text.WriteString(coloredText(app.Styles.TertiaryTextColor, "b", line.dots))
 		}
 
-		text.WriteString(colorizeJSON(tview.Escape(line.tail)))
+		text.WriteString(colorizeJSON(escapeText(line.tail)))
 
 		if line.note != "" {
-			text.WriteString(coloredText(app.Styles.SecondaryTextColor, "", tview.Escape(line.note)))
+			text.WriteString(coloredText(app.Styles.SecondaryTextColor, "", escapeText(line.note)))
 		}
 
 		text.WriteString("\n")
@@ -302,7 +302,7 @@ func (v *JSONViewer) updateTitle() {
 		title += "y copy · w wrap · Esc close"
 	}
 
-	v.TextView.SetTitle(tview.Escape(title) + " ")
+	v.TextView.SetTitle(escapeText(title) + " ")
 }
 
 func (v *JSONViewer) Hide() {

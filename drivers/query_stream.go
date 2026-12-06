@@ -44,7 +44,7 @@ var errNilQueryBatchHandler = errors.New("query stream batch handler is nil")
 // maxRows consumes at most maxRows rows for display plus one lookahead row to
 // determine whether the result is truncated. maxRows == 0 means unlimited.
 func streamQuery(ctx context.Context, connection editorConnection, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
-	return streamQueryWithScanner(ctx, connection, query, maxRows, onBatch, scanQueryRow)
+	return streamQueryWithScanner(ctx, connection, query, maxRows, onBatch, newQueryRowScanner())
 }
 
 func streamQueryWithScanner(ctx context.Context, connection editorConnection, query string, maxRows int, onBatch func(QueryBatch) error, scanRow func(*sql.Rows, int) ([]string, error)) (streamResult QueryStreamResult, returnErr error) {
@@ -226,24 +226,40 @@ func streamQueryWithScanner(ctx context.Context, connection editorConnection, qu
 	}
 }
 
-func scanQueryRow(rows *sql.Rows, columnCount int) ([]string, error) {
-	values := make([]sql.RawBytes, columnCount)
-	arguments := make([]any, columnCount)
-	for i := range values {
-		arguments[i] = &values[i]
-	}
+// newQueryRowScanner makes the function that reads a row of the result. It
+// keeps the places the values are scanned into and uses them for every row, so
+// a row costs the strings it returns and nothing else. The function is for one
+// reader: the stream reads its rows from a single goroutine.
+func newQueryRowScanner() func(*sql.Rows, int) ([]string, error) {
+	var (
+		values    []sql.RawBytes
+		arguments []any
+	)
 
-	if err := rows.Scan(arguments...); err != nil {
-		return nil, err
-	}
+	return func(rows *sql.Rows, columnCount int) ([]string, error) {
+		if len(values) != columnCount {
+			values = make([]sql.RawBytes, columnCount)
+			arguments = make([]any, columnCount)
 
-	row := make([]string, columnCount)
-	for i, value := range values {
-		if value == nil {
-			row[i] = "NULL"
-			continue
+			for i := range values {
+				arguments[i] = &values[i]
+			}
 		}
-		row[i] = string(value)
+
+		if err := rows.Scan(arguments...); err != nil {
+			return nil, err
+		}
+
+		row := make([]string, columnCount)
+		for i, value := range values {
+			if value == nil {
+				row[i] = "NULL"
+				continue
+			}
+
+			row[i] = string(value)
+		}
+
+		return row, nil
 	}
-	return row, nil
 }

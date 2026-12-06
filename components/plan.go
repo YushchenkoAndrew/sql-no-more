@@ -89,7 +89,7 @@ func (table *ResultsTable) styleSqlitePlan(records [][]string) {
 
 		detail := records[i][3]
 		if depths[i] > 0 {
-			cell.SetText(strings.Repeat("   ", depths[i]-1) + "└─ " + tview.Escape(detail))
+			cell.SetText(strings.Repeat("   ", depths[i]-1) + "└─ " + escapeText(detail))
 		}
 
 		kind := planNode

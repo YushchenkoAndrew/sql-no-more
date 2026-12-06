@@ -148,8 +148,8 @@ func stripedRow(line, rowOffset, rowCount int) bool {
 }
 
 // stripeColor is the tint of every second row: the background a little darker.
-// With a transparent theme there is no color to darken, so the one of the
-// contrast background is taken and darkened more, to be seen on any terminal.
+// With a theme that has no background of its own the one of the contrast
+// background is taken and darkened.
 func stripeColor() tcell.Color {
 	base, share := app.Styles.PrimitiveBackgroundColor, 0.2
 
@@ -164,6 +164,47 @@ func stripeColor() tcell.Color {
 	return app.BlendColors(base, tcell.NewRGBColor(0, 0, 0), share)
 }
 
+// stripesShown tells whether every second row is tinted. A transparent theme
+// has none: a terminal draws a color that is set as it is, so a tinted row
+// would be a solid band over the window while the other rows let it show
+// through. The row of the cursor is still lit.
+func stripesShown() bool {
+	return !app.TransparentTheme
+}
+
+// currentRow tells whether a line of the screen is the row of the selection,
+// which is lit from end to end while the cursor moves up and down. line counts
+// from the first line of the table. Nothing is lit when on is false (a range
+// of cells is being selected).
+func currentRow(line, rowOffset, rowCount, selectedRow int, on bool) bool {
+	if !on || line < 1 || selectedRow < 1 || selectedRow >= rowCount {
+		return false
+	}
+
+	return line+rowOffset == selectedRow
+}
+
+// currentRowColor is the tint of the row of the selection: the background
+// with a share of the color of the selected cell, so the cell stands out in
+// its row. It is fainter while the table does not have the focus.
+func currentRowColor(focused bool) tcell.Color {
+	base := app.Styles.PrimitiveBackgroundColor
+	if base.Hex() < 0 {
+		base = app.Styles.ContrastBackgroundColor
+	}
+
+	if base.Hex() < 0 {
+		base = tcell.NewRGBColor(0x1e, 0x1e, 0x2e)
+	}
+
+	accent, share := app.Styles.GraphicsColor, 0.18
+	if focused {
+		accent, share = app.Styles.SecondaryTextColor, 0.30
+	}
+
+	return app.BlendColors(base, accent, share)
+}
+
 // tableSurface sits between the table and the screen. Once the border is
 // drawn it keeps the table to its visible rectangle, which the shift would
 // leave, and tints every second row.
@@ -175,18 +216,22 @@ type tableSurface struct {
 
 	left, top, right, bottom int
 
-	stripe tcell.Color
-	// For every line of the table: whether it is a striped row (stripeYes or
-	// stripeNo, stripeUnknown before it is asked), and whether the whole line
-	// is painted with the stripe already.
+	stripe, current tcell.Color
+	striped         bool
+	// Whether the row of the selection is lit.
+	lightRow bool
+	// For every line of the table: what kind of line it is (lineUnknown before
+	// it is asked), and whether the whole line is painted with its color
+	// already.
 	lines  []int8
 	filled []bool
 }
 
 const (
-	stripeUnknown int8 = iota
-	stripeNo
-	stripeYes
+	lineUnknown int8 = iota
+	linePlain
+	lineStriped
+	lineCurrent
 )
 
 func (s *tableSurface) start(screen tcell.Screen, table *ResultsTable) {
@@ -200,6 +245,13 @@ func (s *tableSurface) begin(x, y, width, height int) {
 	s.active = true
 	s.left, s.top, s.right, s.bottom = x, y, x+width, y+height
 	s.stripe = stripeColor()
+	s.striped = stripesShown()
+	s.current = currentRowColor(s.table.Table.HasFocus())
+
+	// The row of the cursor is lit, unless cells are being selected: then the
+	// cells of the selection are what is lit. Which line it is follows from the
+	// offset the table ends up with, so that is asked for the line (see kind).
+	s.lightRow = !s.table.state.colRangeActive
 
 	if cap(s.lines) < height {
 		s.lines, s.filled = make([]int8, height), make([]bool, height)
@@ -210,21 +262,27 @@ func (s *tableSurface) begin(x, y, width, height int) {
 	clear(s.filled)
 }
 
-// striped tells whether the line y is a tinted row. It is asked for every
-// character that is drawn, so the answer is kept for the line.
-func (s *tableSurface) striped(y int) bool {
+// kind tells what the line y is. It is asked for every character that is
+// drawn, so the answer is kept for the line.
+func (s *tableSurface) kind(y int) int8 {
 	line := y - s.top
 
-	if s.lines[line] == stripeUnknown {
+	if s.lines[line] == lineUnknown {
 		rowOffset, _ := s.table.Table.GetOffset()
+		rowCount := s.table.Table.GetRowCount()
+		selectedRow, _ := s.table.Table.GetSelection()
 
-		s.lines[line] = stripeNo
-		if stripedRow(line, rowOffset, s.table.Table.GetRowCount()) {
-			s.lines[line] = stripeYes
+		s.lines[line] = linePlain
+
+		switch {
+		case currentRow(line, rowOffset, rowCount, selectedRow, s.lightRow):
+			s.lines[line] = lineCurrent
+		case s.striped && stripedRow(line, rowOffset, rowCount):
+			s.lines[line] = lineStriped
 		}
 	}
 
-	return s.lines[line] == stripeYes
+	return s.lines[line]
 }
 
 // SetContent keeps to the visible rectangle and tints the striped rows.
@@ -239,18 +297,23 @@ func (s *tableSurface) SetContent(x, y int, mainc rune, combc []rune, style tcel
 		return
 	}
 
-	if s.striped(y) {
+	if kind := s.kind(y); kind > linePlain {
+		color := s.stripe
+		if kind == lineCurrent {
+			color = s.current
+		}
+
 		if line := y - s.top; !s.filled[line] {
 			s.filled[line] = true
 
-			fill := tcell.StyleDefault.Background(s.stripe)
+			fill := tcell.StyleDefault.Background(color)
 			for column := s.left; column < s.right; column++ {
 				s.Screen.SetContent(column, y, ' ', nil, fill)
 			}
 		}
 
 		if _, background, _ := style.Decompose(); background == tcell.ColorDefault || background == app.Styles.PrimitiveBackgroundColor {
-			style = style.Background(s.stripe)
+			style = style.Background(color)
 		}
 	}
 

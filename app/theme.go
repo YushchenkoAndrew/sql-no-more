@@ -207,8 +207,13 @@ func ApplyTheme(cfg ThemeConfig) error {
 	}
 	Styles = theme
 	tview.Styles = theme.Theme
+	TransparentTheme = cfg.Transparent
 	return nil
 }
+
+// TransparentTheme tells whether the active theme leaves the background to the
+// terminal. It is kept apart from Theme, which holds colors only.
+var TransparentTheme bool
 
 // ThemePresetNames returns the names of the built-in presets, sorted.
 func ThemePresetNames() []string {

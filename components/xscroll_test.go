@@ -87,3 +87,26 @@ func TestStripedRow(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentRow(t *testing.T) {
+	cases := []struct {
+		name                                   string
+		line, rowOffset, rowCount, selectedRow int
+		on                                     bool
+		want                                   bool
+	}{
+		{"the selected row", 3, 0, 10, 3, true, true},
+		{"scrolled", 3, 5, 20, 8, true, true},
+		{"another row", 2, 0, 10, 3, true, false},
+		{"the header is never lit", 0, 0, 10, 0, true, false},
+		{"nothing is selected", 1, 0, 10, 0, true, false},
+		{"past the last row", 12, 0, 10, 12, true, false},
+		{"cells are being selected", 3, 0, 10, 3, false, false},
+	}
+
+	for _, c := range cases {
+		if got := currentRow(c.line, c.rowOffset, c.rowCount, c.selectedRow, c.on); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+}

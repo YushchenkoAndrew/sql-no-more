@@ -182,7 +182,7 @@ func (db *Postgres) GetTableColumns(ctx context.Context, database, table string)
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -272,7 +272,7 @@ func (db *Postgres) GetConstraints(ctx context.Context, database, table string) 
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -335,7 +335,7 @@ func (db *Postgres) GetForeignKeys(ctx context.Context, database, table string) 
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -441,7 +441,7 @@ func (db *Postgres) GetIndexes(ctx context.Context, database, table string) ([][
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -503,19 +503,20 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 	}
 
 	records := [][]string{columns}
+	// The values are scanned into the same places for every row; each row
+	// takes its strings out of them.
+	nullStringSlice := make([]sql.NullString, len(columns))
+	rowValues := make([]any, len(columns))
+	for i := range nullStringSlice {
+		rowValues[i] = &nullStringSlice[i]
+	}
+
 	for paginatedRows.Next() {
-		nullStringSlice := make([]sql.NullString, len(columns))
-
-		rowValues := make([]any, len(columns))
-		for i := range nullStringSlice {
-			rowValues[i] = &nullStringSlice[i]
-		}
-
 		if err := paginatedRows.Scan(rowValues...); err != nil {
 			return PageResult{Query: queryString}, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range nullStringSlice {
 			if col.Valid {
 				if col.String == "" {
@@ -778,7 +779,7 @@ func (db *Postgres) ExecuteQuery(ctx context.Context, database, query string) ([
 			return nil, 0, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}

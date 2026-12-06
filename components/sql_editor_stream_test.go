@@ -42,6 +42,44 @@ func TestAppendEditorQueryBatchPreservesRowsAndHeader(t *testing.T) {
 	}
 }
 
+func TestLaterBatchesKeepTheSelectionAndAddOnlyTheNewRows(t *testing.T) {
+	table := newEditorStreamStateTable()
+	columns := []string{"id", "name"}
+
+	table.appendEditorQueryBatch(drivers.QueryBatch{
+		Columns: columns,
+		Rows:    [][]string{{"1", "alice"}, {"2", "bob"}, {"3", "carol"}},
+	})
+
+	table.Select(2, 1)
+	kept := table.GetCell(1, 0)
+
+	table.appendEditorQueryBatch(drivers.QueryBatch{
+		Columns: columns,
+		Rows:    [][]string{{"4", "dave"}, {"5", "erin"}},
+	})
+
+	if row, column := table.GetSelection(); row != 2 || column != 1 {
+		t.Fatalf("a later batch moved the selection to %d,%d", row, column)
+	}
+
+	if table.GetCell(1, 0) != kept {
+		t.Fatal("a later batch made the cells of the rows that were there again")
+	}
+
+	if got := table.GetRowCount(); got != 6 {
+		t.Fatalf("expected the header and 5 rows, got %d rows", got)
+	}
+
+	if got := cellText(table.GetCell(5, 1)); got != "erin" {
+		t.Fatalf("the last row shows %q", got)
+	}
+
+	if got := len(table.GetRecords()); got != 6 {
+		t.Fatalf("records hold %d rows, expected 6", got)
+	}
+}
+
 func TestCancelActiveQueryPreservesRenderedRows(t *testing.T) {
 	table := newEditorStreamStateTable()
 	table.state.records = [][]string{{"id"}, {"1"}}

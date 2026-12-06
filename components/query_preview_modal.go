@@ -174,7 +174,7 @@ func (modal *QueryPreviewModal) populateTable() {
 			return
 		}
 
-		cell := tview.NewTableCell(tview.Escape(queryStr))
+		cell := tview.NewTableCell(escapeText(queryStr))
 		cell.SetExpansion(1)
 
 		modal.Table.SetCell(i, 0, cell)

@@ -127,7 +127,7 @@ func (db *SQLite) GetTableColumns(ctx context.Context, _, table string) (results
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 
 		for _, col := range rowValues {
 			if col == nil {
@@ -179,7 +179,7 @@ func (db *SQLite) GetConstraints(ctx context.Context, _, table string) (results 
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			if col == nil {
 				row = append(row, "NULL")
@@ -229,7 +229,7 @@ func (db *SQLite) GetForeignKeys(ctx context.Context, _, table string) (results 
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			if col == nil {
 				row = append(row, "NULL")
@@ -352,7 +352,7 @@ func (db *SQLite) GetIndexes(ctx context.Context, _, table string) (results [][]
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			if col == nil {
 				row = append(row, "NULL")
@@ -403,21 +403,22 @@ func (db *SQLite) GetRecords(ctx context.Context, _, table, where, sort string, 
 
 	paginatedResults := [][]string{columns}
 
+	// The values are scanned into the same places for every row; each row
+	// takes its strings out of them.
+	nullStringSlice := make([]sql.NullString, len(columns))
+	rowValues := make([]any, len(columns))
+
+	for i := range nullStringSlice {
+		rowValues[i] = &nullStringSlice[i]
+	}
+
 	for paginatedRows.Next() {
-		nullStringSlice := make([]sql.NullString, len(columns))
-
-		rowValues := make([]any, len(columns))
-
-		for i := range nullStringSlice {
-			rowValues[i] = &nullStringSlice[i]
-		}
-
 		err = paginatedRows.Scan(rowValues...)
 		if err != nil {
 			return PageResult{Query: queryString}, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range nullStringSlice {
 			if col.Valid {
 				if col.String == "" {
@@ -501,7 +502,7 @@ func (db *SQLite) ExecuteQuery(ctx context.Context, _, query string) ([][]string
 			return nil, 0, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			if col == nil {
 				row = append(row, "NULL")

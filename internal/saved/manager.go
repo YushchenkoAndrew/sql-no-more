@@ -29,6 +29,11 @@ func GetAppConfigDir() (string, error) {
 	return filepath.Join(configDir, lazysqlConfigDirName), nil
 }
 
+var (
+	filenameUnsafePattern = regexp.MustCompile(`[<>:"/\\|?*\s]+`)
+	filenameOtherPattern  = regexp.MustCompile("[^a-zA-Z0-9_.-]+")
+)
+
 // SanitizeFilename prepares a string to be used as a part of a filename.
 // It replaces non-alphanumeric characters (except _, -, .) with underscores.
 func SanitizeFilename(name string) string {
@@ -36,12 +41,10 @@ func SanitizeFilename(name string) string {
 		return "default_connection" // Fallback for empty names
 	}
 	// Replace common problematic characters for filenames
-	reg := regexp.MustCompile(`[<>:"/\\|?*\s]+`)
-	sanitized := reg.ReplaceAllString(name, "_")
+	sanitized := filenameUnsafePattern.ReplaceAllString(name, "_")
 
 	// Further replace any remaining non-alphanumeric (excluding ., _, -)
-	reg = regexp.MustCompile("[^a-zA-Z0-9_.-]+")
-	sanitized = reg.ReplaceAllString(sanitized, "_")
+	sanitized = filenameOtherPattern.ReplaceAllString(sanitized, "_")
 
 	// Limit length to avoid issues with max filename length on some OS
 	const maxLength = 100

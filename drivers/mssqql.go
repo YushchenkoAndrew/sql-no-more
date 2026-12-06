@@ -451,7 +451,7 @@ func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort st
 			return PageResult{Query: displayQueryString}, errors.New("unexpected number of column")
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 
 		for i, col := range rowValues {
 			if col == nil {
@@ -695,7 +695,7 @@ func (db *MSSQL) ExecuteQuery(ctx context.Context, database, query string) ([][]
 			return nil, 0, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -876,7 +876,7 @@ func (db *MSSQL) getTableInformation(ctx context.Context, query, database, table
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}

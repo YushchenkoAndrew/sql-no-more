@@ -1,0 +1,80 @@
+package components
+
+import (
+	"unicode/utf8"
+
+	"github.com/rivo/tview"
+)
+
+// A cell is drawn for the width of its column, 32 characters by default, but
+// tview measures the whole text of every visible cell in every frame, and a
+// column of JSON or long text holds kilobytes in each of them. What is drawn
+// is a copy of the cell whose text is cut to a little more than the width
+// can show; the cell itself, which every command reads, is left as it is.
+
+// displayBytes is how much of a text can be shown in a cell that is width
+// characters wide. A character takes at most a few bytes, and a sequence of
+// emoji joined together takes about a dozen for each character shown, so
+// this is more than enough for the width.
+func displayBytes(width int) int {
+	return width*16 + 128
+}
+
+// cutText cuts text to at most limit bytes, at the start of a character.
+func cutText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+
+	return text[:limit]
+}
+
+// displayCell is the cell as it is drawn: the cell itself when its text is
+// short, and a copy with the text cut when it is long. The copy is kept for
+// the frame, so the one that is measured is the one that is drawn, and its
+// position on the screen can be asked for (see cellPosition).
+func (content *visibleColumnContent) displayCell(cell *tview.TableCell) *tview.TableCell {
+	if cell == nil || cell.MaxWidth <= 0 {
+		return cell
+	}
+
+	limit := displayBytes(cell.MaxWidth)
+	if len(cell.Text) <= limit {
+		return cell
+	}
+
+	if shown, ok := content.shown[cell]; ok {
+		return shown
+	}
+
+	if content.shown == nil {
+		content.shown = map[*tview.TableCell]*tview.TableCell{}
+	}
+
+	shown := *cell
+	shown.Text = cutText(cell.Text, limit)
+	content.shown[cell] = &shown
+
+	return &shown
+}
+
+// forgetShown drops the copies of the last frame. It runs before a frame is
+// drawn, so the copies never show what a cell was before it was changed.
+func (content *visibleColumnContent) forgetShown() {
+	clear(content.shown)
+}
+
+// cellPosition is where the cell was drawn last: x, y and width on the screen.
+func (table *ResultsTable) cellPosition(cell *tview.TableCell) (x, y, width int) {
+	if table.columnView != nil {
+		if shown, ok := table.columnView.shown[cell]; ok {
+			return shown.GetLastPosition()
+		}
+	}
+
+	return cell.GetLastPosition()
+}

@@ -39,6 +39,7 @@ func (a *Application) PreviewTheme(cfg ThemeConfig) error {
 	themeRenderer.addSource(Styles)
 	Styles = theme
 	tview.Styles = theme.Theme
+	TransparentTheme = cfg.Transparent
 	themeRenderer.setTarget(theme)
 	return nil
 }

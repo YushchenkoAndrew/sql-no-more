@@ -149,7 +149,7 @@ func (db *MySQL) GetTableColumns(ctx context.Context, database, table string) (r
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -199,7 +199,7 @@ func (db *MySQL) GetConstraints(ctx context.Context, database, table string) (re
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -413,7 +413,7 @@ func (db *MySQL) GetIndexes(ctx context.Context, database, table string) (result
 			return nil, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}
@@ -464,20 +464,21 @@ func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort st
 
 	paginatedResults := [][]string{columns}
 
+	// The values are scanned into the same places for every row; each row
+	// takes its strings out of them.
+	nullStringSlice := make([]sql.NullString, len(columns))
+	rowValues := make([]any, len(columns))
+	for i := range nullStringSlice {
+		rowValues[i] = &nullStringSlice[i]
+	}
+
 	for paginatedRows.Next() {
-		nullStringSlice := make([]sql.NullString, len(columns))
-
-		rowValues := make([]any, len(columns))
-		for i := range nullStringSlice {
-			rowValues[i] = &nullStringSlice[i]
-		}
-
 		err = paginatedRows.Scan(rowValues...)
 		if err != nil {
 			return PageResult{Query: queryString}, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range nullStringSlice {
 			if col.Valid {
 				if col.String == "" {
@@ -599,7 +600,7 @@ func (db *MySQL) ExecuteQuery(ctx context.Context, database, query string) ([][]
 			return nil, 0, err
 		}
 
-		var row []string
+		row := make([]string, 0, len(columns))
 		for _, col := range rowValues {
 			row = append(row, string(*col.(*sql.RawBytes)))
 		}

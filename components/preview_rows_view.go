@@ -5,8 +5,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/rivo/tview"
-
 	"github.com/jorgerojas26/lazysql/app"
 )
 
@@ -132,7 +130,7 @@ func rowsView(title string, headers []string, rows [][]string, numbers []int, wi
 	var out strings.Builder
 
 	heading := func(text string) {
-		out.WriteString(coloredText(app.Styles.ActiveBorderColor, "b", tview.Escape(text)) + "\n")
+		out.WriteString(coloredText(app.Styles.ActiveBorderColor, "b", escapeText(text)) + "\n")
 	}
 
 	name := strings.TrimSpace(title)
@@ -177,10 +175,10 @@ func writeRowView(out *strings.Builder, headers, row []string, level, width int)
 		for _, line := range lines {
 			key := strings.Repeat(" ", nameWidth)
 			if line.name != "" {
-				key = coloredText(app.Styles.JSONKeyColor, "", tview.Escape(padRight(line.name, nameWidth)))
+				key = coloredText(app.Styles.JSONKeyColor, "", escapeText(padRight(line.name, nameWidth)))
 			}
 
-			value := tview.Escape(line.value)
+			value := escapeText(line.value)
 			if line.value == "NULL" {
 				value = coloredText(app.Styles.SecondaryTextColor, "", value)
 			}

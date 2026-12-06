@@ -16,6 +16,8 @@ type visibleColumnContent struct {
 	tview.TableContentReadOnly
 	cells   *tview.Table
 	columns []int
+	// shown holds the copies of the long cells that are drawn (see displayCell).
+	shown map[*tview.TableCell]*tview.TableCell
 }
 
 func (content *visibleColumnContent) GetCell(row, column int) *tview.TableCell {
@@ -25,7 +27,7 @@ func (content *visibleColumnContent) GetCell(row, column int) *tview.TableCell {
 	if content.columns != nil {
 		column = content.columns[column]
 	}
-	return content.cells.GetCell(row, column)
+	return content.displayCell(content.cells.GetCell(row, column))
 }
 
 func (content *visibleColumnContent) GetRowCount() int {
@@ -76,7 +78,7 @@ func (table *ResultsTable) initColumnVisibility() {
 				start := x + width - 1 - tview.TaggedStringWidth(table.Pagination.GetTitle())
 				if mouseY == y && mouseX >= max(x+1, start) && mouseX < x+width-1 {
 					table.showColumnVisibility()
-					return action, nil
+					return tview.MouseConsumed, nil
 				}
 			}
 			return action, event
@@ -172,7 +174,7 @@ func (table *ResultsTable) refreshColumnVisibility() {
 		if count := len(headers) - len(visible); count > 0 {
 			title = fmt.Sprintf(" Columns [%s] · %d hidden ", shortcut, count)
 		}
-		table.Pagination.SetTitle(tview.Escape(title))
+		table.Pagination.SetTitle(escapeText(title))
 	}
 }
 

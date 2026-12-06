@@ -196,7 +196,7 @@ func (v *PreviewViewer) updateTitle() {
 		title += " · y copy · w wrap · Esc close"
 	}
 
-	v.TextView.SetTitle(tview.Escape(title) + " ")
+	v.TextView.SetTitle(escapeText(title) + " ")
 }
 
 // copyText puts the text on the clipboard (see lib.Clipboard.Write).
@@ -226,8 +226,8 @@ func previewPlanStyle() planStyle {
 
 			return coloredText(app.Styles.PrimaryTextColor, "", text)
 		},
-		dim:    func(text string) string { return coloredText(app.Styles.SecondaryTextColor, "", tview.Escape(text)) },
-		warn:   func(text string) string { return coloredText(app.Styles.ErrorColor, "b", tview.Escape(text)) },
+		dim:    func(text string) string { return coloredText(app.Styles.SecondaryTextColor, "", escapeText(text)) },
+		warn:   func(text string) string { return coloredText(app.Styles.ErrorColor, "b", escapeText(text)) },
 		escape: tview.Escape,
 	}
 }
@@ -248,9 +248,9 @@ func colorizeMarkdown(markdown string) string {
 		block = nil
 
 		if lang == "json" {
-			out.WriteString(colorizeJSON(tview.Escape(text)))
+			out.WriteString(colorizeJSON(escapeText(text)))
 		} else {
-			out.WriteString(coloredText(app.Styles.PrimaryTextColor, "", tview.Escape(text)))
+			out.WriteString(coloredText(app.Styles.PrimaryTextColor, "", escapeText(text)))
 		}
 
 		out.WriteString("\n")
@@ -276,11 +276,11 @@ func colorizeMarkdown(markdown string) string {
 			fence = strings.TrimRight(trimmed, "abcdefghijklmnopqrstuvwxyz")
 			lang = strings.TrimPrefix(trimmed, fence)
 
-			out.WriteString(coloredText(app.Styles.SecondaryTextColor, "", tview.Escape(trimmed)) + "\n")
+			out.WriteString(coloredText(app.Styles.SecondaryTextColor, "", escapeText(trimmed)) + "\n")
 		case strings.HasPrefix(trimmed, "#"):
 			inTable = false
 
-			out.WriteString(coloredText(app.Styles.ActiveBorderColor, "b", tview.Escape(line)) + "\n")
+			out.WriteString(coloredText(app.Styles.ActiveBorderColor, "b", escapeText(line)) + "\n")
 		case strings.HasPrefix(trimmed, "|"):
 			out.WriteString(colorizeMarkdownRow(line, !inTable) + "\n")
 
@@ -288,7 +288,7 @@ func colorizeMarkdown(markdown string) string {
 		default:
 			inTable = false
 
-			out.WriteString(tview.Escape(line) + "\n")
+			out.WriteString(escapeText(line) + "\n")
 		}
 	}
 
@@ -318,7 +318,7 @@ func colorizeMarkdownRow(line string, head bool) string {
 	for i, cell := range cells {
 		out.WriteString(pipe)
 
-		text := tview.Escape(strings.ReplaceAll(cell, `\|`, "|"))
+		text := escapeText(strings.ReplaceAll(cell, `\|`, "|"))
 
 		switch {
 		case rule:

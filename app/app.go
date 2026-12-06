@@ -6,11 +6,15 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/commands"
+	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/framepace"
+	"github.com/jorgerojas26/lazysql/internal/keyproto"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -44,6 +48,13 @@ type Application struct {
 	// keyTty is the terminal that reports Ctrl-Enter; nil when the terminal
 	// is the plain one of tview.
 	keyTty *keyTty
+
+	// pacer holds back the frames that come too fast while the wheel turns.
+	pacer *framepace.Pacer
+
+	wheelMu        sync.Mutex
+	wheelQueue     []keyproto.Wheel
+	wheelScheduled bool
 }
 
 func init() {
@@ -119,7 +130,7 @@ func (a *Application) Register() func() {
 
 // Run starts and blocks until the application is stopped.
 func (a *Application) Run(root *tview.Pages, configFile string) error {
-	a.SetRoot(root, true)
+	a.SetRoot(framepace.Root{Primitive: root}, true)
 	a.config.ConfigFile = configFile
 	a.useExtendedKeys()
 	return a.Application.Run()
@@ -238,4 +249,28 @@ func cloneStringMap(values map[string]string) map[string]string {
 		clone[key] = value
 	}
 	return clone
+}
+
+// frameLogEnv switches on logging of how long every frame takes to build and
+// to show. It is meant for finding out where a slow scroll spends its time.
+const frameLogEnv = "SQL_NO_MORE_FRAME_LOG"
+
+// pace puts the pacer between the application and its screen.
+func (a *Application) pace(screen tcell.Screen) tcell.Screen {
+	a.pacer = framepace.New(func() {
+		a.QueueUpdateDraw(func() {})
+	})
+
+	paced := framepace.NewScreen(screen, a.pacer)
+
+	if os.Getenv(frameLogEnv) != "" {
+		paced.Observe = func(built, shown time.Duration) {
+			logger.Debug("frame", map[string]any{
+				"build_ms": float64(built.Microseconds()) / 1000,
+				"show_ms":  float64(shown.Microseconds()) / 1000,
+			})
+		}
+	}
+
+	return paced
 }

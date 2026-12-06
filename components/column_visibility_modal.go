@@ -177,7 +177,7 @@ func (picker *ColumnVisibilityModal) label(name string) string {
 	if picker.hidden[name] {
 		check = " "
 	}
-	return tview.Escape(fmt.Sprintf(" [%s]  %s", check, name))
+	return escapeText(fmt.Sprintf(" [%s]  %s", check, name))
 }
 
 func (picker *ColumnVisibilityModal) visibleCount() int {
@@ -195,7 +195,7 @@ func (picker *ColumnVisibilityModal) updateStatus() {
 	if picker.tableName != "" {
 		title += " · " + picker.tableName
 	}
-	picker.panel.SetTitle(tview.Escape(title + " "))
+	picker.panel.SetTitle(escapeText(title + " "))
 	picker.status.SetTextColor(app.Styles.TertiaryTextColor).SetText("Space toggle · / find")
 }
 

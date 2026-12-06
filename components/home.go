@@ -29,6 +29,7 @@ type Home struct {
 	leftWrapperVisible   bool
 	sideways             wheelAccel
 	vertical             wheelAccel
+	rowGlide, charGlide  glide
 	treePinned           bool
 	treeWidth            int
 	HelpStatus           HelpStatus
@@ -148,11 +149,13 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 
 			if right, sideways := sidewaysScroll(action, event.Modifiers()); sideways {
 				if home.scrollSideways(x, y, right) {
-					return action, nil
+					return tview.MouseConsumed, nil
 				}
 			} else if action == tview.MouseScrollUp || action == tview.MouseScrollDown {
 				if home.scrollRows(x, y, action == tview.MouseScrollDown) {
-					return action, nil
+					// MouseConsumed, not the action: tview draws again only
+					// when the event is reported as consumed.
+					return tview.MouseConsumed, nil
 				}
 			}
 		}
@@ -647,8 +650,10 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 			home.focusRightWrapper()
 		}
 	case commands.SwitchToEditorView, commands.FocusEditor:
-		// From the tree, a table or view becomes a query that selects it.
-		if command == commands.FocusEditor && home.FocusedWrapper == focusedWrapperLeft {
+		// From the tree, a table or view becomes a query that selects it, but
+		// only when there is no editor yet: with one open, the key goes back to
+		// it and does not make another.
+		if command == commands.FocusEditor && home.FocusedWrapper == focusedWrapperLeft && home.findEditorTab() == nil {
 			if name, query := home.selectedObjectQuery(); query != "" {
 				home.openQueryTab(name, query)
 				break
@@ -820,7 +825,7 @@ func scrollActionName(action tview.MouseAction) string {
 
 // sidewaysScroll tells whether a mouse action scrolls to the side, and which
 // way. A touchpad sends the left and right wheel; for a mouse with a plain
-// wheel, Ctrl turns the up and down wheel into the same. The terminal library
+// wheel, Ctrl or Shift turns the up and down wheel into the same. The terminal library
 // decodes neither of them from the terminal, so the terminal layer picks them
 // up first (see app.Application.OnSidewaysWheel); this is what is left when
 // that layer is off.
@@ -831,9 +836,9 @@ func sidewaysScroll(action tview.MouseAction, modifiers tcell.ModMask) (right, s
 	case tview.MouseScrollRight:
 		return true, true
 	case tview.MouseScrollUp:
-		return false, modifiers&tcell.ModCtrl != 0
+		return false, modifiers&(tcell.ModCtrl|tcell.ModShift) != 0
 	case tview.MouseScrollDown:
-		return true, modifiers&tcell.ModCtrl != 0
+		return true, modifiers&(tcell.ModCtrl|tcell.ModShift) != 0
 	}
 
 	return false, false
@@ -904,7 +909,17 @@ func (home *Home) scrollSideways(x, y int, right bool) bool {
 	// border or the page bar, which is no reason to do nothing. A column is
 	// The view moves by characters: slowly for the first ticks of a swipe, and faster the longer it goes.
 	if units := home.sideways.step(step, time.Now(), sidewaysProfile); units > 0 {
-		table.scrollSidewaysChars(step * units)
+		if home.charGlide.limit == 0 {
+			home.charGlide.limit, home.charGlide.tau = 300, 60*time.Millisecond
+		}
+
+		if home.charGlide.add(step * units) {
+			home.charGlide.run(func(n int) {
+				if current := home.currentResults(); current != nil {
+					current.scrollSidewaysChars(n)
+				}
+			})
+		}
 	}
 
 	return true
@@ -939,10 +954,32 @@ func (home *Home) scrollRows(x, y int, down bool) bool {
 	}
 
 	if units := home.vertical.step(step, time.Now(), verticalProfile); units > 0 {
-		table.scrollRows(step * units)
+		if home.rowGlide.limit == 0 {
+			home.rowGlide.limit, home.rowGlide.tau = 120, 60*time.Millisecond
+		}
+
+		if home.rowGlide.add(step * units) {
+			home.rowGlide.run(func(n int) {
+				if current := home.currentResults(); current != nil {
+					current.scrollRows(n)
+				}
+			})
+		}
 	}
 
 	return true
+}
+
+// currentResults is the results of the tab that is shown, or nil.
+func (home *Home) currentResults() *ResultsTable {
+	tab := home.TabbedPane.GetCurrentTab()
+	if tab == nil {
+		return nil
+	}
+
+	table, _ := tab.Content.(*ResultsTable)
+
+	return table
 }
 
 // pointInside reports whether the cell (x, y) of the screen is in the primitive.

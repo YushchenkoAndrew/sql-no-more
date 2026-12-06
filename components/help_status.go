@@ -78,7 +78,7 @@ func (status *HelpStatus) UpdateText(hints []hint, groups ...string) {
 			text.WriteString("  ")
 		}
 
-		text.WriteString(h.label + ": " + keyColor + tview.Escape(key) + resetColor)
+		text.WriteString(h.label + ": " + keyColor + escapeText(key) + resetColor)
 	}
 
 	status.SetText(" " + text.String())

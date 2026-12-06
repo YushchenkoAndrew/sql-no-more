@@ -188,6 +188,15 @@ func (table *ResultsTable) searchStep(dir int) {
 
 // Draw draws the results and lights the characters that the search matched.
 func (table *ResultsTable) Draw(screen tcell.Screen) {
+	// The sidebar is drawn after the table; it is made here, once for the frame.
+	if table.state.sidebarStale && table.GetShowSidebar() {
+		table.UpdateSidebar()
+	}
+
+	if table.columnView != nil {
+		table.columnView.forgetShown()
+	}
+
 	table.surface.start(screen, table)
 	table.Table.Draw(&table.surface)
 	table.surface.active = false
@@ -208,7 +217,7 @@ func (table *ResultsTable) Draw(screen tcell.Screen) {
 				continue
 			}
 
-			x, y, _ := cell.GetLastPosition()
+			x, y, _ := table.cellPosition(cell)
 			if y < top || y >= top+height {
 				continue
 			}

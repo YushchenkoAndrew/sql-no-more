@@ -73,7 +73,7 @@ func (u *updateUI) syncLayout() {
 	if home, ok := front.(*Home); ok {
 		home.RightWrapper.SetDrawFunc(func(screen tcell.Screen, x, y, width, height int) (int, int, int, int) {
 			if width > 2 && height > 1 {
-				tview.Print(screen, tview.Escape(" LazySQL "+u.current+" "), x+1, y+height-1, width-2, tview.AlignRight, app.Styles.TertiaryTextColor)
+				tview.Print(screen, escapeText(" LazySQL "+u.current+" "), x+1, y+height-1, width-2, tview.AlignRight, app.Styles.TertiaryTextColor)
 			}
 			return home.RightWrapper.GetInnerRect()
 		})
@@ -191,7 +191,7 @@ func (u *updateUI) check(manual bool) {
 				return
 			}
 			if err != nil {
-				u.dialog("Could not check for updates: "+tview.Escape(err.Error()), []string{"Close"}, nil)
+				u.dialog("Could not check for updates: "+escapeText(err.Error()), []string{"Close"}, nil)
 			} else if release == nil {
 				u.dialog("LazySQL "+u.current+" is up to date.", []string{"Close"}, nil)
 			} else {
@@ -204,7 +204,7 @@ func (u *updateUI) check(manual bool) {
 func (u *updateUI) offer() {
 	target, err := updater.Executable()
 	if err != nil {
-		u.dialog("Cannot locate the running executable: "+tview.Escape(err.Error()), []string{"Close"}, nil)
+		u.dialog("Cannot locate the running executable: "+escapeText(err.Error()), []string{"Close"}, nil)
 		return
 	}
 	text := fmt.Sprintf("LazySQL %s is available (running %s).\n\nRelease notes: https://github.com/jorgerojas26/lazysql/releases/tag/%s", u.release.Tag, u.current, u.release.Tag)
@@ -212,7 +212,7 @@ func (u *updateUI) offer() {
 		u.dialog(text+"\n\n"+guidance, []string{"Close"}, nil)
 		return
 	}
-	u.dialog(text+"\n\nUpgrade will download and verify the official release, then replace:\n"+tview.Escape(target)+"\n\nRestart manually when ready. Upgrade now?", []string{"Later", "Upgrade"}, func(label string) {
+	u.dialog(text+"\n\nUpgrade will download and verify the official release, then replace:\n"+escapeText(target)+"\n\nRestart manually when ready. Upgrade now?", []string{"Later", "Upgrade"}, func(label string) {
 		if label == "Upgrade" {
 			u.install(target)
 		}
@@ -240,7 +240,7 @@ func (u *updateUI) install(target string) {
 			if err != nil {
 				u.status("Upgrade failed; open updates to retry")
 				if u.modal != nil {
-					u.dialog("Upgrade failed: "+tview.Escape(err.Error()), []string{"Close"}, nil)
+					u.dialog("Upgrade failed: "+escapeText(err.Error()), []string{"Close"}, nil)
 				}
 				return
 			}

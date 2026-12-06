@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,7 @@ type ResultsTableState struct {
 	isFiltering               bool
 	isLoading                 bool
 	showSidebar               bool
+	sidebarStale              bool // the selection moved since the sidebar was built
 	loadingCancel             context.CancelFunc
 	loadingMu                 sync.Mutex
 	loadGeneration            uint64
@@ -286,11 +288,12 @@ func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver
 		table.previewRowRange(row)
 		table.previewColumnRange(row, column)
 		if table.GetShowSidebar() {
-			// Selection changes are reported on the UI goroutine. Building the
-			// sidebar there keeps it in step with the key that moved the
-			// selection; a goroutine per key repeat raced with drawing and
-			// could finish out of order.
-			table.UpdateSidebar()
+			// The sidebar is built for the frame, not for every move: a spin of
+			// the wheel moves the selection many times before a frame is drawn,
+			// and a field is made for every column each time. It is built on
+			// the UI goroutine, in Draw, which comes before the sidebar is
+			// drawn, so it is in step with the selection.
+			table.state.sidebarStale = true
 		}
 	})
 
@@ -581,7 +584,7 @@ func (table *ResultsTable) subscribeToSidebarChanges() {
 				changedColumnIndex := table.GetColumnIndexByName(params.ColumnName)
 				tableCell := table.GetCell(row, changedColumnIndex)
 
-				tableCell.SetText(tview.Escape(params.NewValue))
+				tableCell.SetText(escapeText(params.NewValue))
 
 				cellValue := models.CellValue{
 					Type:             params.Type,
@@ -607,11 +610,24 @@ func (table *ResultsTable) subscribeToSidebarChanges() {
 }
 
 func (table *ResultsTable) AddRows(rows [][]string) {
-	for i, row := range rows {
+	table.addRowsFrom(rows, 0)
+}
+
+// addRowsFrom makes the cells of rows[first:] and puts them in the table at
+// the place of their rows; rows[0] is the header. The rows before first are
+// not touched, so more rows can be added to a table that is shown.
+func (table *ResultsTable) addRowsFrom(rows [][]string, first int) {
+	var marked []bool
+	if len(rows) > 0 {
+		marked = table.foreignKeyMarkedColumns(len(rows[0]))
+	}
+
+	for i := first; i < len(rows); i++ {
+		row := rows[i]
 		for j, cell := range row {
 			displayText := cell
 			if i > 0 {
-				displayText = tview.Escape(cell)
+				displayText = escapeText(cell)
 			}
 			tableCell := tview.NewTableCell(displayText)
 			tableCell.SetTextColor(app.Styles.PrimaryTextColor)
@@ -633,7 +649,7 @@ func (table *ResultsTable) AddRows(rows [][]string) {
 				tableCell.SetStyle(tcell.StyleDefault.Bold(true).Underline(true))
 			}
 
-			if i > 0 && table.shouldShowForeignKeyMarker(i, j, cell) {
+			if i > 0 && j < len(marked) && marked[j] && table.foreignKeyCellMarked(i, j, cell) {
 				tableCell.SetStyle(tcell.StyleDefault.Underline(true))
 			}
 
@@ -666,7 +682,7 @@ func (table *ResultsTable) AddInsertedRows() {
 		rowIndex := rowCount + i
 
 		for j, cell := range row {
-			tableCell := tview.NewTableCell(tview.Escape(cell.Value.(string)))
+			tableCell := tview.NewTableCell(escapeText(cell.Value.(string)))
 			tableCell.SetMaxWidth(cellMaxWidth())
 			tableCell.SetReference(inserts[i].PrimaryKeyInfo[0].Value)
 
@@ -680,7 +696,7 @@ func (table *ResultsTable) AddInsertedRows() {
 
 func (table *ResultsTable) AppendNewRow(cells []models.CellValue, index int, UUID string) {
 	for i, cell := range cells {
-		tableCell := tview.NewTableCell(tview.Escape(cell.Value.(string)))
+		tableCell := tview.NewTableCell(escapeText(cell.Value.(string)))
 		tableCell.SetMaxWidth(cellMaxWidth())
 		// Appended rows have a reference to the row UUID so we can identify them later
 		// Also, rows that have columns marked to be UPDATED will have a reference to the type of the new value (NULL, EMPTY, DEFAULT)
@@ -884,7 +900,7 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 			table.SetInputCapture(nil)
 
 			cell := table.GetCell(selectedRowIndex, selectedColumnIndex)
-			x, y, _ := cell.GetLastPosition()
+			x, y, _ := table.cellPosition(cell)
 
 			list := NewSetValueList(table.DBDriver.GetProvider())
 
@@ -1001,7 +1017,7 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 				// Strip trailing newline that editors typically add
 				newText = strings.TrimSuffix(newText, "\n")
 				if newText != originalText {
-					selectedCell.SetText(tview.Escape(newText))
+					selectedCell.SetText(escapeText(newText))
 					columnName := table.GetColumnNameByIndex(selectedColumnIndex)
 					err := table.AppendNewChange(models.DMLUpdateType, selectedRowIndex, selectedColumnIndex, models.CellValue{
 						Type:             models.String,
@@ -1056,8 +1072,17 @@ func (table *ResultsTable) UpdateRows(rows [][]string) {
 }
 
 func (table *ResultsTable) UpdateRowsColor(headerColor tcell.Color, rowColor tcell.Color) {
+	columns := table.GetColumnCount()
+	marked := table.foreignKeyMarkedColumns(columns)
+
+	// The styles do not change from cell to cell; they were made again for
+	// each of them.
+	plain := tcell.StyleDefault
+	underlined := tcell.StyleDefault.Underline(true)
+	italic := table.GetItalicStyle()
+
 	for i := 0; i < table.GetRowCount(); i++ {
-		for j := 0; j < table.GetColumnCount(); j++ {
+		for j := 0; j < columns; j++ {
 			cell := table.GetCell(i, j)
 			if i == 0 && headerColor != 0 {
 				if table.shouldShowForeignKeyHeaderMarker(j) {
@@ -1067,18 +1092,21 @@ func (table *ResultsTable) UpdateRowsColor(headerColor tcell.Color, rowColor tce
 					cell.SetStyle(tcell.StyleDefault.Bold(true))
 					cell.SetTextColor(headerColor)
 				}
-			} else {
-				cellReference := cell.GetReference()
 
-				if cellReference != nil && (cellReference == "EMPTY&" || cellReference == "NULL&" || cellReference == "DEFAULT&") && (cell.BackgroundColor != app.Styles.TableDeleteColor && cell.BackgroundColor != app.Styles.TableChangeColor && cell.BackgroundColor != app.Styles.TableInsertColor) {
-					cell.SetStyle(table.GetItalicStyle())
-				} else if table.shouldShowForeignKeyMarker(i, j, cellText(cell)) {
-					cell.SetStyle(tcell.StyleDefault.Underline(true))
-					cell.SetTextColor(rowColor)
-				} else {
-					cell.SetStyle(tcell.StyleDefault)
-					cell.SetTextColor(rowColor)
-				}
+				continue
+			}
+
+			cellReference := cell.GetReference()
+
+			switch {
+			case cellReference != nil && (cellReference == "EMPTY&" || cellReference == "NULL&" || cellReference == "DEFAULT&") && (cell.BackgroundColor != app.Styles.TableDeleteColor && cell.BackgroundColor != app.Styles.TableChangeColor && cell.BackgroundColor != app.Styles.TableInsertColor):
+				cell.SetStyle(italic)
+			case marked[j] && table.foreignKeyCellMarked(i, j, cellText(cell)):
+				cell.SetStyle(underlined)
+				cell.SetTextColor(rowColor)
+			default:
+				cell.SetStyle(plain)
+				cell.SetTextColor(rowColor)
 			}
 		}
 	}
@@ -1411,6 +1439,33 @@ func (table *ResultsTable) GetQueryStatus() string {
 
 func (table *ResultsTable) appendEditorQueryBatch(batch drivers.QueryBatch) {
 	records := table.GetRecords()
+
+	// The batches that follow the first one only add rows. The rows that are
+	// shown stay as they are: building every cell again for every batch made a
+	// result of a thousand rows take seconds to arrive, and put the selection
+	// back on the first row each time, so the view could not be scrolled while
+	// the rows came in.
+	if len(records) > 0 && table.state.searchFull == nil {
+		if len(batch.Rows) == 0 {
+			return
+		}
+
+		first := len(records)
+		records = append(records, batch.Rows...)
+		table.state.records = records
+		if table.Editor != nil {
+			table.state.editorResultAvailable = true
+		}
+		table.addRowsFrom(records, first)
+		if first == 1 {
+			// Only the header was there, so nothing could be selected yet.
+			table.Select(1, 0)
+		}
+		table.stylePlan()
+
+		return
+	}
+
 	if len(records) == 0 && len(batch.Columns) > 0 {
 		columns := append([]string(nil), batch.Columns...)
 		records = append(records, columns)
@@ -2365,7 +2420,7 @@ func (table *ResultsTable) StartEditingCell(row int, col int, callback func(newV
 		var appendErr error
 
 		if key != tcell.KeyEscape {
-			cell.SetText(tview.Escape(newValue))
+			cell.SetText(escapeText(newValue))
 
 			if currentValue != newValue {
 				appendErr = table.AppendNewChange(models.DMLUpdateType, row, col, models.CellValue{Type: models.String, Value: newValue, Column: columnName, TableColumnIndex: col, TableRowIndex: row})
@@ -2414,7 +2469,7 @@ func (table *ResultsTable) StartEditingCell(row int, col int, callback func(newV
 		}
 	})
 
-	x, y, width := cell.GetLastPosition()
+	x, y, width := table.cellPosition(cell)
 	inputField.SetRect(x-1, y-1, width+3, 3)
 	table.Page.AddPage(pageNameTableEditCell, inputField, false, true)
 	App.SetFocus(inputField)
@@ -3626,10 +3681,17 @@ func (table *ResultsTable) getReferencingEntries() ([]referencingTableEntry, err
 }
 
 func (table *ResultsTable) foreignKeyCellMapKey(rowIndex, columnIndex int) string {
-	return fmt.Sprintf("%d:%d", rowIndex, columnIndex)
+	return strconv.Itoa(rowIndex) + ":" + strconv.Itoa(columnIndex)
 }
 
 func (table *ResultsTable) shouldShowForeignKeyMarker(rowIndex, columnIndex int, rawValue string) bool {
+	return table.foreignKeyColumnMarked(columnIndex) && table.foreignKeyCellMarked(rowIndex, columnIndex, rawValue)
+}
+
+// foreignKeyColumnMarked tells whether the values of a column are marked as
+// links to another table. It does not depend on the row, so a loop over the
+// cells asks it once for each column (see foreignKeyMarkedColumns).
+func (table *ResultsTable) foreignKeyColumnMarked(columnIndex int) bool {
 	if table.Menu != nil && table.Menu.GetSelectedOption() != 1 {
 		return false
 	}
@@ -3643,10 +3705,35 @@ func (table *ResultsTable) shouldShowForeignKeyMarker(rowIndex, columnIndex int,
 		return false
 	}
 
-	if _, ok := table.getForeignKeyJumpTarget(columnName); !ok {
-		return false
+	_, ok := table.getForeignKeyJumpTarget(columnName)
+
+	return ok
+}
+
+// foreignKeyMarkedColumns is foreignKeyColumnMarked for every column of the
+// table. Finding the name of a column looks through the columns, so asking
+// for every cell of a page of rows made loading it quadratic in the columns.
+func (table *ResultsTable) foreignKeyMarkedColumns(count int) []bool {
+	marked := make([]bool, count)
+
+	if table.Menu != nil && table.Menu.GetSelectedOption() != 1 {
+		return marked
 	}
 
+	if !table.IsForeignKeyJumpSupportedProvider() || len(table.state.foreignKeyColumns) == 0 {
+		return marked
+	}
+
+	for column := range marked {
+		marked[column] = table.foreignKeyColumnMarked(column)
+	}
+
+	return marked
+}
+
+// foreignKeyCellMarked is the part of the check that is about the cell: it has
+// to hold a value to go to, and not be a row or a value that was changed.
+func (table *ResultsTable) foreignKeyCellMarked(rowIndex, columnIndex int, rawValue string) bool {
 	if !isNavigableForeignKeyValue(rawValue) {
 		return false
 	}
@@ -3667,9 +3754,13 @@ func (table *ResultsTable) shouldShowForeignKeyMarker(rowIndex, columnIndex int,
 }
 
 func (table *ResultsTable) getRawCellValue(rowIndex, columnIndex int) string {
-	key := table.foreignKeyCellMapKey(rowIndex, columnIndex)
-	if value, ok := table.state.fkRawCellValues[key]; ok {
-		return value
+	// Only a few cells have a value kept apart from their text; most tables
+	// have none, and then there is no key to make.
+	if len(table.state.fkRawCellValues) > 0 {
+		key := table.foreignKeyCellMapKey(rowIndex, columnIndex)
+		if value, ok := table.state.fkRawCellValues[key]; ok {
+			return value
+		}
 	}
 
 	cell := table.GetCell(rowIndex, columnIndex)
@@ -3684,7 +3775,7 @@ func (table *ResultsTable) getRawCellValue(rowIndex, columnIndex int) string {
 // tview-escaped so values like "[red]" or `["x"]` are not parsed as style or
 // region tags; this undoes that escaping.
 func cellText(cell *tview.TableCell) string {
-	return tview.Unescape(cell.Text)
+	return unescapeText(cell.Text)
 }
 
 func (table *ResultsTable) isForeignKeyColumn(columnName string) bool {
@@ -3832,58 +3923,77 @@ func escapeSingleQuotes(value string) string {
 }
 
 func (table *ResultsTable) UpdateSidebar() {
+	table.state.sidebarStale = false
+
 	columns := table.GetColumns()
 	selectedRow, _ := table.GetSelection()
 
-	if selectedRow > 0 {
-
-		if App.Config().SidebarOverlay {
-			table.recomputeSidebarPosition()
-		}
-
-		table.Sidebar.Clear()
-
-		isRecordsTab := table.Menu == nil || table.Menu.GetSelectedOption() == 1
-
-		for i := 1; i <= table.GetColumnCount(); i++ {
-			name := table.GetCell(0, i-1).Text
-
-			colType := ""
-			if isRecordsTab && i < len(columns) {
-				colType = columns[i][1]
-			}
-
-			sidebarWidth := table.getSidebarWidth()
-
-			text := cellText(table.GetCell(selectedRow, i-1))
-			title := name
-
-			repeatCount := sidebarWidth - len(name) - len(colType) - 4 // idk why 4 is needed, but it works.
-
-			if repeatCount <= 0 {
-				repeatCount = 1
-			}
-
-			title += fmt.Sprintf("[%s]", app.Styles.SidebarTitleBorderColor) + strings.Repeat("-", repeatCount)
-			title += colType
-
-			pendingEditExist := false
-
-			for _, dmlChange := range *table.state.listOfDBChanges {
-				if dmlChange.Type == models.DMLUpdateType {
-					for _, v := range dmlChange.Values {
-						if v.Column == name && v.TableRowIndex == selectedRow && v.TableColumnIndex == i-1 {
-							pendingEditExist = true
-							break
-						}
-					}
-				}
-			}
-
-			table.Sidebar.AddField(title, text, sidebarWidth, pendingEditExist)
-		}
-
+	if selectedRow <= 0 {
+		return
 	}
+
+	overlay := App.Config().SidebarOverlay
+	if overlay {
+		table.recomputeSidebarPosition()
+	}
+
+	table.Sidebar.Clear()
+
+	isRecordsTab := table.Menu == nil || table.Menu.GetSelectedOption() == 1
+
+	// The width is the same for every column, and the edits that wait are
+	// the same for every column: the changes were searched for each of them.
+	sidebarWidth := table.getSidebarWidth()
+	pending := table.pendingEditsOfRow(selectedRow)
+	borderTag := fmt.Sprintf("[%s]", app.Styles.SidebarTitleBorderColor)
+
+	for i := 1; i <= table.GetColumnCount(); i++ {
+		name := table.GetCell(0, i-1).Text
+
+		colType := ""
+		if isRecordsTab && i < len(columns) {
+			colType = columns[i][1]
+		}
+
+		text := cellText(table.GetCell(selectedRow, i-1))
+
+		repeatCount := sidebarWidth - len(name) - len(colType) - 4 // idk why 4 is needed, but it works.
+		if repeatCount <= 0 {
+			repeatCount = 1
+		}
+
+		title := name + borderTag + strings.Repeat("-", repeatCount) + colType
+
+		pendingEditExist := false
+
+		for _, v := range pending {
+			if v.Column == name && v.TableColumnIndex == i-1 {
+				pendingEditExist = true
+				break
+			}
+		}
+
+		table.Sidebar.AddField(title, text, sidebarWidth, pendingEditExist)
+	}
+}
+
+// pendingEditsOfRow is the values of the updates that wait for the row.
+func (table *ResultsTable) pendingEditsOfRow(row int) []models.CellValue {
+	var values []models.CellValue
+
+	for _, dmlChange := range *table.state.listOfDBChanges {
+		if dmlChange.Type != models.DMLUpdateType {
+			continue
+		}
+
+		for _, v := range dmlChange.Values {
+			if v.TableRowIndex == row {
+				values = append(values, v)
+			}
+		}
+	}
+
+	return values
 }
 
 func (table *ResultsTable) getSidebarWidth() int {

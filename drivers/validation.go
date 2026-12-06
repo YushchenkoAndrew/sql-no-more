@@ -25,14 +25,32 @@ var readOnlyAllowedKeywords = []string{
 // optional modifiers that may sit between CREATE and the object keyword
 var createModifiersPattern = regexp.MustCompile(`^CREATE\s+(?:(?:OR\s+REPLACE|UNIQUE|MATERIALIZED)\s+)+`)
 
+var (
+	lineCommentPattern  = regexp.MustCompile(`--[^\n]*`)
+	blockCommentPattern = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+
+	// withMutationPatterns holds, for every blocked keyword, the pattern of a
+	// WITH clause that is followed by it. They were compiled for every query.
+	withMutationPatterns = func() []*regexp.Regexp {
+		patterns := make([]*regexp.Regexp, len(readOnlyBlockedKeywords))
+		for i, keyword := range readOnlyBlockedKeywords {
+			// (?s) makes . match newlines so multi-line CTEs are covered too
+			// the trailing \b keeps identifiers such as "UPDATED_AT" from matching
+			patterns[i] = regexp.MustCompile(`(?s)^WITH\s+.*\s+` + regexp.QuoteMeta(keyword) + `\b`)
+		}
+
+		return patterns
+	}()
+)
+
 // IsQueryMutation checks if a SQL query is a mutation operation
 func IsQueryMutation(query string) bool {
 	upperQuery := strings.TrimSpace(strings.ToUpper(query))
 
 	// remove single-line comments (-- comment)
-	upperQuery = regexp.MustCompile(`--[^\n]*`).ReplaceAllString(upperQuery, "")
+	upperQuery = lineCommentPattern.ReplaceAllString(upperQuery, "")
 	// remove multi-line comments (/* comment */)
-	upperQuery = regexp.MustCompile(`/\*[\s\S]*?\*/`).ReplaceAllString(upperQuery, "")
+	upperQuery = blockCommentPattern.ReplaceAllString(upperQuery, "")
 	upperQuery = strings.TrimSpace(upperQuery)
 
 	// normalize optional CREATE modifiers so the prefix checks below still
@@ -47,17 +65,16 @@ func IsQueryMutation(query string) bool {
 	}
 
 	// check for blocked mutation keywords
-	for _, blockedKeyword := range readOnlyBlockedKeywords {
+	startsWithWith := strings.HasPrefix(upperQuery, "WITH")
+
+	for i, blockedKeyword := range readOnlyBlockedKeywords {
 		// check if query starts with the keyword
 		if strings.HasPrefix(upperQuery, blockedKeyword) {
 			return true
 		}
 		// check for WITH clause followed by mutation
 		// an example - "WITH cte AS (SELECT 1) INSERT INTO ..."
-		// (?s) makes . match newlines so multi-line CTEs are covered too
-		// the trailing \b keeps identifiers such as "UPDATED_AT" from matching
-		withPattern := `(?s)^WITH\s+.*\s+` + regexp.QuoteMeta(blockedKeyword) + `\b`
-		if matched, _ := regexp.MatchString(withPattern, upperQuery); matched {
+		if startsWithWith && withMutationPatterns[i].MatchString(upperQuery) {
 			return true
 		}
 	}

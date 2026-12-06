@@ -175,7 +175,7 @@ Border = "#6D8DC4"               # override single colors
 
 Presets: `sqlit` (default), `lazygit`, `default`, `light`, `dracula`, `gruvbox-dark`, `solarized-light`, `nord`, `tokyo-night`, `catppuccin-mocha`.
 
-`Transparent` also turns off the highlight of the line with the cursor. Transparency is the terminal's job. Set its opacity, for example kitty `background_opacity 0.8`, alacritty `opacity = 0.8`, ghostty `background-opacity = 0.8`.
+`Transparent` also turns off the highlight of the line with the cursor and the tint of every second row, so the whole table lets the window show through. Transparency is the terminal's job. Set its opacity, for example kitty `background_opacity 0.8`, alacritty `opacity = 0.8`, ghostty `background-opacity = 0.8`.
 
 ## Troubleshooting
 
@@ -183,9 +183,10 @@ Presets: `sqlit` (default), `lazygit`, `default`, `light`, `dracula`, `gruvbox-d
 | --- | --- |
 | `Ctrl-Enter` types a new line | The terminal cannot tell it from Enter (GNOME Terminal and other VTE ones, Konsole). Use `Alt-Enter`, `Ctrl-R` or `F5`. kitty, foot, ghostty, wezterm, alacritty, iTerm2, xterm and tmux (`extended-keys on`) work. |
 | The terminal acts oddly after a crash | Run `reset`. `SQL_NO_MORE_PLAIN_KEYS=1` turns the extended key protocol off. |
-| Touchpad swipe or `Ctrl` + wheel does not scroll | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log`, swipe, and look for `mouse` lines. A `scroll-left-raw` / `scroll-right-raw` line means the terminal sent it and the app got it (the `modifiers` field of that line is the terminal's own button code: 66 / 67 for a swipe, 80 / 81 for `Ctrl` + wheel). No line at all means the terminal did not send it. `h` / `l` always move. |
+| Touchpad swipe or `Ctrl` / `Shift` + wheel does not scroll | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log`, swipe, and look for `mouse` lines. A `scroll-left-raw` / `scroll-right-raw` line means the terminal sent it and the app got it (the `modifiers` field of that line is the terminal's own button code: 66 / 67 for a swipe, 80 / 81 for `Ctrl` + wheel). No line at all means the terminal did not send it. `h` / `l` always move. |
 | A key does nothing | `SQL_NO_MORE_KEY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.log` shows what the terminal sends. |
 | Keys feel slow | `SQL_NO_MORE_LATENCY_LOG=1 sql-no-more --loglevel debug --logfile /tmp/keys.jsonl` logs every key that takes over 16 ms to draw. |
+| Scrolling the results feels slow | `SQL_NO_MORE_FRAME_LOG=1 sql-no-more --loglevel debug --logfile /tmp/frames.jsonl`, scroll for a few seconds, and look at the `frame` lines: `build_ms` is the time to build a frame, `show_ms` the time to send it to the terminal. A large `show_ms` means the terminal is the slow part. |
 | Nix: hash mismatch | `nix run .#update-vendor-hash`, then commit `nix/vendor-hash`. |
 
 ## Credits
