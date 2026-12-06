@@ -33,6 +33,7 @@ func defaultConfig() *Config {
 			SidebarOverlay:               false,
 			MaxQueryHistoryPerConnection: 100,
 			TreeWidth:                    30,
+			MaxCellWidth:                 models.DefaultMaxCellWidth,
 			JSONViewerWordWrap:           true,
 			TreeFilter:                   true,
 			EnterOpensJSONViewer:         false,

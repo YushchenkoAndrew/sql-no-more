@@ -27,7 +27,8 @@ type Home struct {
 	RightWrapper         *tview.Flex
 	MainContent          *tview.Flex
 	leftWrapperVisible   bool
-	sideways             sidewaysPacer
+	sideways             wheelAccel
+	vertical             wheelAccel
 	treePinned           bool
 	treeWidth            int
 	HelpStatus           HelpStatus
@@ -147,6 +148,10 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 
 			if right, sideways := sidewaysScroll(action, event.Modifiers()); sideways {
 				if home.scrollSideways(x, y, right) {
+					return action, nil
+				}
+			} else if action == tview.MouseScrollUp || action == tview.MouseScrollDown {
+				if home.scrollRows(x, y, action == tview.MouseScrollDown) {
 					return action, nil
 				}
 			}
@@ -897,9 +902,44 @@ func (home *Home) scrollSideways(x, y int, right bool) bool {
 
 	// Anywhere else on the tab the columns move. The pointer may be over a
 	// border or the page bar, which is no reason to do nothing. A column is
-	// wide, so only some of the ticks of a swipe move it.
-	if home.sideways.allow(right, time.Now()) {
-		table.scrollColumns(step)
+	// The view moves by characters: slowly for the first ticks of a swipe, and faster the longer it goes.
+	if units := home.sideways.step(step, time.Now(), sidewaysProfile); units > 0 {
+		table.scrollSidewaysChars(step * units)
+	}
+
+	return true
+}
+
+// scrollRows moves the selected row of the results for a turn of the wheel
+// over them: one row for a notch, and more rows for a long spin. It reports
+// whether it took the wheel; over anything else (the tree, the editor, a popup)
+// the wheel is left to that.
+func (home *Home) scrollRows(x, y int, down bool) bool {
+	if _, popup := app.App.GetFocus().(*tview.TextView); popup {
+		return false
+	}
+
+	tab := home.TabbedPane.GetCurrentTab()
+	if tab == nil {
+		return false
+	}
+
+	table, ok := tab.Content.(*ResultsTable)
+	if !ok || !pointInside(table, x, y) {
+		return false
+	}
+
+	if home.leftWrapperVisible && pointInside(home.LeftWrapper, x, y) {
+		return false
+	}
+
+	step := -1
+	if down {
+		step = 1
+	}
+
+	if units := home.vertical.step(step, time.Now(), verticalProfile); units > 0 {
+		table.scrollRows(step * units)
 	}
 
 	return true

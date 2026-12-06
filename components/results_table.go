@@ -142,6 +142,14 @@ func (run *csvExportRun) canceled() bool {
 
 type ResultsTable struct {
 	*tview.Table
+	// The view of the results is shifted by characters (see xscroll.go).
+	scrollX                int
+	lastSelected           int
+	firstColumn            int
+	spans                  []columnSpan
+	view                   visibleRect
+	surface                tableSurface
+	bordered               bool
 	state                  *ResultsTableState
 	Page                   *tview.Pages
 	Wrapper                *tview.Flex
@@ -265,7 +273,11 @@ func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver
 	table.Page.AddPage(pageNameSidebar, table.Sidebar, false, false)
 
 	table.SetSelectable(true, true)
-	table.SetBorders(true)
+	// No lines between the cells: with them a row takes two rows of the screen
+	// and every column two more columns. The columns are told apart by the gap
+	// between them, and the selected cell by its color.
+	table.SetBorders(false)
+	table.SetDrawFunc(table.shiftView)
 	table.SetFixed(1, 0)
 	table.SetInputCapture(table.tableInputCapture)
 	table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
@@ -307,6 +319,7 @@ func (table *ResultsTable) WithFilter() *ResultsTable {
 		tableContainer.AddItem(table, 0, 1, true)
 		tableContainer.AddItem(table.Pagination, 3, 0, false)
 		tableContainer.SetBorder(true)
+		tableContainer.SetBorderColor(quietBorder(app.Styles.BorderColor, false))
 
 		if table.ReadOnly {
 			tableContainer.SetTitle(" [READ-ONLY] ")
@@ -344,6 +357,7 @@ func (table *ResultsTable) WithEditor() *ResultsTable {
 
 	table.Wrapper.AddItem(editor, 14, 0, true)
 	table.SetBorder(true)
+	table.bordered = true
 	table.SetElapsed(0)
 	table.SetTitleAlign(tview.AlignLeft)
 
@@ -609,10 +623,14 @@ func (table *ResultsTable) AddRows(rows [][]string) {
 			}
 
 			tableCell.SetSelectable(i > 0)
-			tableCell.SetExpansion(1)
+			tableCell.SetMaxWidth(cellMaxWidth())
+
+			if i == 0 {
+				tableCell.SetAttributes(tcell.AttrBold)
+			}
 
 			if i == 0 && table.shouldShowForeignKeyHeaderMarker(j) {
-				tableCell.SetStyle(tcell.StyleDefault.Underline(true))
+				tableCell.SetStyle(tcell.StyleDefault.Bold(true).Underline(true))
 			}
 
 			if i > 0 && table.shouldShowForeignKeyMarker(i, j, cell) {
@@ -649,7 +667,7 @@ func (table *ResultsTable) AddInsertedRows() {
 
 		for j, cell := range row {
 			tableCell := tview.NewTableCell(tview.Escape(cell.Value.(string)))
-			tableCell.SetExpansion(1)
+			tableCell.SetMaxWidth(cellMaxWidth())
 			tableCell.SetReference(inserts[i].PrimaryKeyInfo[0].Value)
 
 			tableCell.SetTextColor(app.Styles.PrimaryTextColor)
@@ -663,7 +681,7 @@ func (table *ResultsTable) AddInsertedRows() {
 func (table *ResultsTable) AppendNewRow(cells []models.CellValue, index int, UUID string) {
 	for i, cell := range cells {
 		tableCell := tview.NewTableCell(tview.Escape(cell.Value.(string)))
-		tableCell.SetExpansion(1)
+		tableCell.SetMaxWidth(cellMaxWidth())
 		// Appended rows have a reference to the row UUID so we can identify them later
 		// Also, rows that have columns marked to be UPDATED will have a reference to the type of the new value (NULL, EMPTY, DEFAULT)
 		// So, the cell reference will be used to determine if the row/column is an inserted row or if it's an UPDATED row
@@ -766,7 +784,7 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 			table.SetError("Cannot modify data: Connection is in read-only mode", nil)
 			return nil
 		}
-		if table.Menu.GetSelectedOption() == 1 {
+		if table.Menu != nil && table.Menu.GetSelectedOption() == 1 {
 			table.appendNewRow()
 		}
 	case commands.DuplicateRow:
@@ -774,7 +792,7 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 			table.SetError("Cannot modify data: Connection is in read-only mode", nil)
 			return nil
 		}
-		if table.Menu.GetSelectedOption() == 1 {
+		if table.Menu != nil && table.Menu.GetSelectedOption() == 1 {
 			table.duplicateRow()
 		}
 	case commands.Search:
@@ -1029,6 +1047,7 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 func (table *ResultsTable) UpdateRows(rows [][]string) {
 	table.state.fkRawCellValues = map[string]string{}
 	table.clearRowMarks()
+	table.scrollX = 0
 	table.Clear()
 	table.AddRows(rows)
 	table.refreshColumnVisibility()
@@ -1042,10 +1061,10 @@ func (table *ResultsTable) UpdateRowsColor(headerColor tcell.Color, rowColor tce
 			cell := table.GetCell(i, j)
 			if i == 0 && headerColor != 0 {
 				if table.shouldShowForeignKeyHeaderMarker(j) {
-					cell.SetStyle(tcell.StyleDefault.Underline(true))
+					cell.SetStyle(tcell.StyleDefault.Bold(true).Underline(true))
 					cell.SetTextColor(headerColor)
 				} else {
-					cell.SetStyle(tcell.StyleDefault)
+					cell.SetStyle(tcell.StyleDefault.Bold(true))
 					cell.SetTextColor(headerColor)
 				}
 			} else {
@@ -1084,7 +1103,7 @@ func (table *ResultsTable) shouldShowForeignKeyHeaderMarker(columnIndex int) boo
 }
 
 func (table *ResultsTable) RemoveHighlightTable() {
-	table.SetBorderColor(app.Styles.InverseTextColor)
+	table.SetBorderColor(quietBorder(app.Styles.InverseTextColor, false))
 	table.SetBordersColor(app.Styles.InverseTextColor)
 	table.SetTitleColor(app.Styles.InverseTextColor)
 	// The data stays readable and the selection stays visible, only quieter:
@@ -1104,7 +1123,7 @@ func (table *ResultsTable) RemoveHighlightAll() {
 }
 
 func (table *ResultsTable) HighlightTable() {
-	table.SetBorderColor(app.Styles.ActiveBorderColor)
+	table.SetBorderColor(quietBorder(app.Styles.ActiveBorderColor, true))
 	table.SetBordersColor(app.Styles.PrimaryTextColor)
 	table.SetTitleColor(app.Styles.ActiveBorderColor)
 	table.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(tview.Styles.ContrastSecondaryTextColor))
@@ -1792,12 +1811,16 @@ func (table *ResultsTable) SetRecords(rows [][]string) {
 	table.stylePlan()
 }
 
-// scrollColumns moves the view of the table by columns to the left (negative)
-// or to the right, and leaves the selection where it is.
-func (table *ResultsTable) scrollColumns(delta int) {
-	row, column := table.GetOffset()
-	column = min(max(column+delta, 0), max(table.GetColumnCount()-1, 0))
-	table.SetOffset(row, column)
+// scrollRows moves the selected row by delta rows, staying on the rows of
+// data. The view follows the selection.
+func (table *ResultsTable) scrollRows(delta int) {
+	last := table.GetRowCount() - 1
+	if last < 1 {
+		return
+	}
+
+	row, column := table.GetSelection()
+	table.Select(min(max(row+delta, 1), last), column)
 }
 
 func (table *ResultsTable) SetColumns(columns [][]string) {
@@ -2278,7 +2301,8 @@ func (table *ResultsTable) updateSortHeader(column, direction string) {
 	for i, columnName := range columnNames {
 		tableCell := tview.NewTableCell(columnName)
 		tableCell.SetSelectable(false)
-		tableCell.SetExpansion(1)
+		tableCell.SetMaxWidth(cellMaxWidth())
+		tableCell.SetAttributes(tcell.AttrBold)
 		tableCell.SetTextColor(app.Styles.PrimaryTextColor)
 		if columnName == column {
 			tableCell.SetText(fmt.Sprintf("%s %s", columnName, iconDirection))

@@ -90,7 +90,7 @@ func (menu *ResultsTableMenu) SetSelectedOption(option int) {
 }
 
 func (menu *ResultsTableMenu) SetBlur() {
-	menu.SetBorderColor(app.Styles.InverseTextColor)
+	menu.SetBorderColor(quietBorder(app.Styles.InverseTextColor, false))
 
 	for _, item := range menu.MenuItems {
 		item.SetTextColor(app.Styles.InverseTextColor)
@@ -98,7 +98,7 @@ func (menu *ResultsTableMenu) SetBlur() {
 }
 
 func (menu *ResultsTableMenu) SetFocus() {
-	menu.SetBorderColor(app.Styles.ActiveBorderColor)
+	menu.SetBorderColor(quietBorder(app.Styles.ActiveBorderColor, true))
 
 	for i, item := range menu.MenuItems {
 		if i+1 == menu.GetSelectedOption() {

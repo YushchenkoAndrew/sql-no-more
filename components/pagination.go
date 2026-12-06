@@ -268,7 +268,7 @@ func (pagination *Pagination) SetLoading(loading bool) {
 func (pagination *Pagination) SetLoadingText(text string) {
 	pagination.state.loading = false
 	pagination.textView.SetText(text).SetTextColor(app.Styles.SecondaryTextColor)
-	pagination.SetBorderColor(app.Styles.SecondaryTextColor)
+	pagination.SetBorderColor(quietBorder(app.Styles.SecondaryTextColor, false))
 }
 
 func (pagination *Pagination) render() {
@@ -295,7 +295,7 @@ func (pagination *Pagination) render() {
 		color = app.Styles.SecondaryTextColor
 	}
 	pagination.textView.SetText(text).SetTextColor(color)
-	pagination.SetBorderColor(color)
+	pagination.SetBorderColor(quietBorder(color, false))
 }
 
 func (pagination *Pagination) baseText() string {

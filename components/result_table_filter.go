@@ -102,28 +102,28 @@ func (filter *ResultsTableFilter) SetCurrentFilterUnsafe(whereClause string) {
 
 // Function to blur
 func (filter *ResultsTableFilter) RemoveHighlight() {
-	filter.SetBorderColor(app.Styles.InverseTextColor)
+	filter.SetBorderColor(quietBorder(app.Styles.InverseTextColor, false))
 	filter.Label.SetTextColor(app.Styles.InverseTextColor)
 	filter.Input.SetPlaceholderTextColor(app.Styles.InverseTextColor)
 	filter.Input.SetFieldTextColor(app.Styles.InverseTextColor)
 }
 
 func (filter *ResultsTableFilter) RemoveLocalHighlight() {
-	filter.SetBorderColor(app.Styles.InverseTextColor)
+	filter.SetBorderColor(quietBorder(app.Styles.InverseTextColor, false))
 	filter.Label.SetTextColor(app.Styles.TertiaryTextColor)
 	filter.Input.SetPlaceholderTextColor(app.Styles.InverseTextColor)
 	filter.Input.SetFieldTextColor(app.Styles.InverseTextColor)
 }
 
 func (filter *ResultsTableFilter) Highlight() {
-	filter.SetBorderColor(app.Styles.InverseTextColor)
+	filter.SetBorderColor(quietBorder(app.Styles.InverseTextColor, false))
 	filter.Label.SetTextColor(app.Styles.TertiaryTextColor)
 	filter.Input.SetPlaceholderTextColor(app.Styles.InverseTextColor)
 	filter.Input.SetFieldTextColor(app.Styles.PrimaryTextColor)
 }
 
 func (filter *ResultsTableFilter) HighlightLocal() {
-	filter.SetBorderColor(app.Styles.ActiveBorderColor)
+	filter.SetBorderColor(quietBorder(app.Styles.ActiveBorderColor, true))
 	filter.Label.SetTextColor(app.Styles.TertiaryTextColor)
 	filter.Input.SetPlaceholderTextColor(app.Styles.InverseTextColor)
 	filter.Input.SetFieldTextColor(app.Styles.PrimaryTextColor)

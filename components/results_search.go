@@ -188,7 +188,10 @@ func (table *ResultsTable) searchStep(dir int) {
 
 // Draw draws the results and lights the characters that the search matched.
 func (table *ResultsTable) Draw(screen tcell.Screen) {
-	table.Table.Draw(screen)
+	table.surface.start(screen, table)
+	table.Table.Draw(&table.surface)
+	table.surface.active = false
+	table.settleScroll()
 
 	terms := fuzzyTerms(table.state.searchQuery)
 	if len(terms) == 0 || table.state.searchFull == nil {

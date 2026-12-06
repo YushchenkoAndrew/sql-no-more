@@ -111,6 +111,7 @@ sql-no-more --config ./my.toml   # another config file
 | --- | --- |
 | `Ctrl-H` `Ctrl-J` `Ctrl-K` `Ctrl-L` | tree · results · editor · editor |
 | `Ctrl-E` | new editor tab |
+| mouse wheel | over the results it moves the row by one for a notch and faster for a long spin; sideways (touchpad, or `Ctrl` + wheel) it moves by single characters, not by columns, and gains speed the longer the swipe goes. Every second row of the results is a little darker |
 | `Ctrl-Z` | maximise the window you are in, and put it back with a second press: the tree takes the whole width; in the tabs the tree is hidden and, in an editor tab, the editor or the results takes the whole tab. The JSON and preview popups fill the screen the same way. Moving to another window ends it |
 | `Ctrl-W` | close the current tab (also while typing in the editor) |
 | `[` `]` | previous · next tab |
@@ -162,6 +163,7 @@ Config file: `~/.config/lazysql/config.toml` (the same place as lazysql).
 EnterRunsQuery = true            # Enter in Normal mode runs the query
 EscLeavesEditor = false         # true: Esc in Normal mode goes to the results
 TreeFilter = true                # / in the tree shows only the matches and their parents; false walks from match to match with n / N
+MaxCellWidth = 32               # widest a cell of the results is drawn, in columns of the screen; a longer value ends in an ellipsis (Ctrl-V shows it whole). 0 = no limit
 
 [theme]
 Preset = "sqlit"                 # see the list below

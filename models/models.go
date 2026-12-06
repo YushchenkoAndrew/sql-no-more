@@ -14,6 +14,9 @@ const (
 	DefaultExactCountTimeoutMS     = 200
 	DefaultMaxQueryRows            = 1000
 	DefaultSchemaBulkLoadThreshold = 200
+	// DefaultMaxCellWidth is the most columns of the screen that a cell of the
+	// results takes; what is longer ends in an ellipsis (Ctrl-V shows it whole).
+	DefaultMaxCellWidth = 32
 )
 
 type AppConfig struct {
@@ -23,6 +26,7 @@ type AppConfig struct {
 	SidebarOverlay               bool
 	MaxQueryHistoryPerConnection int
 	TreeWidth                    int
+	MaxCellWidth                 int
 	JSONViewerWordWrap           bool
 	TreeFilter                   bool
 	EscLeavesEditor              bool
