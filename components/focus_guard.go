@@ -84,6 +84,12 @@ func homeAllowsWhileTyping(kind focusKind, command commands.Command, event *tcel
 		if !inEditor || event.Key() == tcell.KeyRune {
 			return false
 		}
+
+		// Most terminals send Ctrl-Backspace as the byte of Ctrl-H. While
+		// typing it deletes a word, so it must not move to the tree.
+		if event.Key() == tcell.KeyCtrlH && editor.vimMode == VimModeInsert {
+			return false
+		}
 	case commands.HelpPopup:
 		// ? is only a command where it is not text.
 		if !inEditor || editor.vimMode == VimModeInsert {

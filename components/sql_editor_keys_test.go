@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+
+	"github.com/jorgerojas26/lazysql/internal/vimedit"
 )
 
 func editorKey(key tcell.Key) *tcell.EventKey {
@@ -473,5 +475,23 @@ func TestEditorCtrlAndAltBackspaceDeleteAWord(t *testing.T) {
 		if got := editor.GetText(); got != "SELECT name" {
 			t.Fatalf("%s: text = %q, plain Backspace deletes one character", name, got)
 		}
+	}
+}
+
+func TestCtrlBackspaceDeletesAWordInTheEditor(t *testing.T) {
+	// A terminal that cannot tell Ctrl-Backspace apart sends the byte of Ctrl-H.
+	for name, event := range map[string]*tcell.EventKey{
+		"Ctrl-H byte":    editorKey(tcell.KeyCtrlH),
+		"Ctrl-Backspace": tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModCtrl),
+		"Alt-Backspace":  tcell.NewEventKey(tcell.KeyBackspace2, 0, tcell.ModAlt),
+	} {
+		key, ok := toVimKey(event)
+		if !ok || key != vimedit.CtrlKey('w') {
+			t.Errorf("%s gives %+v, expected the word delete", name, key)
+		}
+	}
+
+	if key, _ := toVimKey(editorKey(tcell.KeyBackspace2)); key != (vimedit.Key{Code: vimedit.KeyBackspace}) {
+		t.Errorf("plain Backspace gives %+v", key)
 	}
 }

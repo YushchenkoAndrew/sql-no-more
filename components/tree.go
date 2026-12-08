@@ -1087,30 +1087,30 @@ func (tree *Tree) RemoveHighlight() {
 	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
 	// tree.GetRoot().SetColor(app.Styles.PrimaryTextColor)
 
-	childrens := tree.GetRoot().GetChildren()
+	// The tree has no root, or no current node, until the schema is loaded.
+	root := tree.GetRoot()
+	if root == nil {
+		return
+	}
 
-	for _, children := range childrens {
-		currentColor := children.GetColor()
+	var current any
+	if node := tree.GetCurrentNode(); node != nil {
+		current = node.GetReference()
+	}
 
-		childrenIsCurrentNode := children.GetReference() == tree.GetCurrentNode().GetReference()
+	for _, children := range root.GetChildren() {
+		tree.dropHighlight(children, current)
 
-		if !childrenIsCurrentNode && currentColor == app.Styles.PrimaryTextColor {
-			children.SetColor(app.Styles.PrimaryTextColor)
+		for _, child := range children.GetChildren() {
+			tree.dropHighlight(child, current)
 		}
+	}
+}
 
-		childrenOfChildren := children.GetChildren()
-
-		for _, children := range childrenOfChildren {
-			currentColor := children.GetColor()
-
-			childrenIsCurrentNode := children.GetReference() == tree.GetCurrentNode().GetReference()
-
-			if !childrenIsCurrentNode && currentColor == app.Styles.PrimaryTextColor {
-				children.SetColor(app.Styles.PrimaryTextColor)
-			}
-
-		}
-
+// dropHighlight gives the node its normal color, unless it is the current one.
+func (tree *Tree) dropHighlight(node *tview.TreeNode, current any) {
+	if node.GetReference() != current && node.GetColor() == app.Styles.PrimaryTextColor {
+		node.SetColor(app.Styles.PrimaryTextColor)
 	}
 }
 
@@ -1120,6 +1120,11 @@ func (tree *Tree) ForceRemoveHighlight() {
 	tree.SetTitleColor(app.Styles.InverseTextColor)
 	tree.Wrapper.SetBorderColor(app.Styles.InverseTextColor)
 	tree.Wrapper.SetTitleColor(app.Styles.InverseTextColor)
+
+	if tree.GetRoot() == nil {
+		return
+	}
+
 	tree.GetRoot().SetColor(app.Styles.PrimaryTextColor)
 
 	childrens := tree.GetRoot().GetChildren()
