@@ -1,6 +1,7 @@
 package components
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -41,9 +42,13 @@ type Home struct {
 	ConnectionIdentifier string
 	ConnectionURL        string
 	ReadOnly             bool
-	metadataCache        *metadataCache
-	metadataCacheMu      sync.Mutex
-	schemaLoader         *schemaLoader
+	// connInfo is what the bar at the bottom says of the connection, and
+	// connMonitor follows whether the link works. Neither holds a password.
+	connInfo        connectionInfo
+	connMonitor     *connMonitor
+	metadataCache   *metadataCache
+	metadataCacheMu sync.Mutex
+	schemaLoader    *schemaLoader
 	// lastEditor is the editor tab that was in use last, the one Ctrl-K and
 	// Ctrl-L go back to from a table.
 	lastEditor *Tab
@@ -92,6 +97,7 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 		ConnectionIdentifier: connectionIdentifier,
 		ConnectionURL:        connection.URL,
 		ReadOnly:             connection.ReadOnly,
+		connInfo:             newConnectionInfo(connection, dbdriver.GetProvider()),
 		metadataCache:        metadataCache,
 		schemaLoader:         schemaLoader,
 	}
@@ -99,6 +105,19 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 	tabbedPane := NewTabbedPane()
 
 	home.TabbedPane = tabbedPane
+
+	// A small request to the database, to find out whether it answers again once
+	// a use of it has shown that it does not. A request on the pool of the
+	// driver (and not TestConnection, which opens the connection anew and
+	// replaces the one that is in use).
+	home.connMonitor = newConnMonitor(func(ctx context.Context) error {
+		_, err := home.DBDriver.GetDatabases(ctx)
+		return err
+	}, func() {
+		// From another goroutine, and without waiting: the monitor may be told
+		// about a result while the interface is the one that is busy.
+		go app.App.QueueUpdateDraw(func() {})
+	})
 
 	tree.OnShowCreateTable = home.showCreateTable
 
@@ -136,7 +155,7 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 	maincontent.AddItem(rightWrapper, 0, 5, false)
 
 	home.AddItem(maincontent, 0, 1, false)
-	home.AddItem(home.HelpStatus, 1, 0, false)
+	home.AddItem(newStatusRow(&home.HelpStatus, home.statusRight), 1, 0, false)
 	home.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
 		if action == tview.MouseLeftDown && event != nil {
 			x, y := event.Position()
@@ -522,14 +541,16 @@ func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKe
 
 	switch command {
 	case commands.TabPrev, commands.TabNext, commands.TabFirst, commands.TabLast, commands.TabClose,
-		commands.PagePrev, commands.PageNext:
+		commands.PagePrev, commands.PageNext, commands.DuplicateTab:
 		// These are printable keys: while text is typed they belong to the
 		// text field or the editor. [ and ] are free in the editor's Normal
 		// mode, so they still switch tabs there.
 		tabStep := command == commands.TabPrev || command == commands.TabNext
 		// Ctrl-W is not printable, so it closes the tab while typing too.
 		closeKey := command == commands.TabClose && event.Key() == tcell.KeyCtrlW
-		if home.isTextEntryFocused() && !closeKey && !(tabStep && editorInCommandMode()) {
+		// Ctrl-G is not printable either, so it duplicates the tab while typing.
+		duplicateKey := command == commands.DuplicateTab && event.Key() == tcell.KeyCtrlG
+		if home.isTextEntryFocused() && !closeKey && !duplicateKey && !(tabStep && editorInCommandMode()) {
 			return event
 		}
 	default:
@@ -557,6 +578,10 @@ func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKe
 		home.TabbedPane.SwitchToLastTab()
 		home.focusRightWrapper()
 		return nil
+	case commands.DuplicateTab:
+		if home.duplicateCurrentTab() != nil {
+			return nil
+		}
 	case commands.TabClose:
 		if home.TabbedPane.GetCurrentTab() != nil {
 			home.TabbedPane.RemoveCurrentTab()
@@ -817,6 +842,45 @@ func (home *Home) openQueryTab(name, query string) *ResultsTable {
 	table.Editor.EnterNormalMode()
 
 	App.ForceDraw()
+
+	return table
+}
+
+// duplicateCurrentTab opens a copy of the editor tab in front of the user: the
+// same text, the cursor where it is, the same database, in a tab of its own.
+// The copy starts with a buffer of its own, no results and no run in progress,
+// and the undo history of the original does not follow it. It returns nil when
+// the current tab is not an editor.
+func (home *Home) duplicateCurrentTab() *ResultsTable {
+	tab := home.TabbedPane.GetCurrentTab()
+	if tab == nil {
+		return nil
+	}
+
+	source, ok := tab.Content.(*ResultsTable)
+	if !ok || source.Editor == nil {
+		return nil
+	}
+
+	text := source.Editor.GetText()
+	row, col := source.Editor.Cursor()
+	database := source.GetDatabaseName()
+
+	name := duplicateTabName(tab.Name, func(name string) bool { return home.TabbedPane.GetTabByName(name) != nil })
+
+	table := home.openQueryTab(name, text)
+
+	// The copy starts in the database of the original, which may not be the one
+	// that is selected in the tree, and completes from it.
+	if database != "" && table.GetDatabaseName() != database {
+		table.SetDatabaseName(database)
+
+		if table.DBDriver != nil {
+			go table.loadEditorSchema()
+		}
+	}
+
+	table.Editor.SetCursor(row, col)
 
 	return table
 }

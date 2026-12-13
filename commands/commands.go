@@ -115,6 +115,7 @@ const (
 	ZoomPane
 	ScrollLeft
 	ScrollRight
+	DuplicateTab
 )
 
 func (c Command) String() string {
@@ -309,6 +310,8 @@ func (c Command) String() string {
 		return "ScrollLeft"
 	case ScrollRight:
 		return "ScrollRight"
+	case DuplicateTab:
+		return "DuplicateTab"
 	}
 
 	return "Unknown"

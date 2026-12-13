@@ -357,3 +357,49 @@ func TestEnterNormal(t *testing.T) {
 	e.EnterNormal()
 	wantMode(t, e, Normal)
 }
+
+func TestSetCursorMovesWithoutChangingText(t *testing.T) {
+	e := newNormal("SELECT 1\nFROM users\nWHERE id = 3")
+	rev := e.Revision()
+	text := e.Text()
+
+	e.SetCursor(1, 5)
+	wantCursor(t, e, 1, 5)
+
+	if e.Revision() != rev || e.Text() != text {
+		t.Fatal("SetCursor changed the buffer")
+	}
+
+	// Out of the buffer: brought back to the nearest place in it. In Normal
+	// mode the cursor sits on a character, not after the last one.
+	e.SetCursor(99, 99)
+	wantCursor(t, e, 2, len("WHERE id = 3")-1)
+
+	e.SetCursor(-4, -4)
+	wantCursor(t, e, 0, 0)
+}
+
+func TestSetCursorKeepsTheCursorOnWholeCharacters(t *testing.T) {
+	e := newNormal("a日b")
+
+	// Byte 2 is the middle of the 3 byte character that starts at byte 1.
+	e.SetCursor(0, 2)
+	wantCursor(t, e, 0, 1)
+
+	// The column that j and k remember follows the new place.
+	e2 := newNormal("abcdef\nxy\nabcdef")
+	e2.SetCursor(0, 4)
+	press(t, e2, "j")
+	wantCursor(t, e2, 1, 1)
+	press(t, e2, "j")
+	wantCursor(t, e2, 2, 4)
+}
+
+func TestSetCursorInInsertModeMayStandAfterTheLastCharacter(t *testing.T) {
+	e := New()
+	e.SetText("abc", false)
+	wantMode(t, e, Insert)
+
+	e.SetCursor(0, 3)
+	wantCursor(t, e, 0, 3)
+}

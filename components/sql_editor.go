@@ -135,6 +135,9 @@ type SQLEditor struct {
 	acWaiting   string // table whose columns are being loaded for the popup
 	acVisible   bool
 
+	// --- what the tab of the editor shows (see editor_state.go) ---
+	tracker *textTracker
+
 	// --- existing API fields ---
 	state         *SQLEditorState
 	subscribersMu sync.RWMutex
@@ -150,6 +153,7 @@ func NewSQLEditor(connectionURL string) *SQLEditor {
 	e := &SQLEditor{
 		Box:       tview.NewBox(),
 		ed:        vimedit.New(),
+		tracker:   newTextTracker(),
 		vimMode:   VimModeInsert,
 		completer: NewAutocompleter(),
 		state: &SQLEditorState{
@@ -185,6 +189,7 @@ func (e *SQLEditor) GetText() string {
 // end of the text, otherwise to the start.
 func (e *SQLEditor) SetText(text string, setCursor bool) {
 	e.ed.SetText(text, setCursor)
+	e.markClean()
 	e.ox, e.oy = 0, 0
 	e.hideAutocomplete()
 	e.syncMode()
@@ -358,6 +363,7 @@ func (e *SQLEditor) handleKey(event *tcell.EventKey) {
 		return
 	case commands.Execute:
 		e.hideAutocomplete()
+		e.markRunStarted()
 		e.Publish(eventSQLEditorQuery, e.GetText())
 		// Running a query ends the typing: back to Normal mode.
 		e.ed.EnterNormal()

@@ -148,12 +148,19 @@ type ResultsTable struct {
 	scrollX      int
 	lastSelected int
 	firstColumn  int
+	lastElapsed  time.Duration
 	spans        []columnSpan
 	view         visibleRect
 	surface      tableSurface
 	bordered     bool
 	// cutChars is how many characters of the first column drawn are cut off.
-	cutChars               int
+	cutChars int
+	// sizer holds the widths of the columns of the rows that are shown (see
+	// column_sizing.go). sizerStale says that the next rows are a new result,
+	// whose widths are worked out again; sizerKeep, that the rows that are set
+	// next are the same ones (sorted), so the widths stay.
+	sizer                  *columnSizer
+	sizerStale, sizerKeep  bool
 	state                  *ResultsTableState
 	Page                   *tview.Pages
 	Wrapper                *tview.Flex
@@ -624,6 +631,10 @@ func (table *ResultsTable) addRowsFrom(rows [][]string, first int) {
 		marked = table.foreignKeyMarkedColumns(len(rows[0]))
 	}
 
+	// The width of every column is settled before its cells are made, from
+	// the rows that are given (and, for the rows that follow, widened).
+	table.sizeColumns(rows, first)
+
 	for i := first; i < len(rows); i++ {
 		row := rows[i]
 		for j, cell := range row {
@@ -641,7 +652,7 @@ func (table *ResultsTable) addRowsFrom(rows [][]string, first int) {
 			}
 
 			tableCell.SetSelectable(i > 0)
-			tableCell.SetMaxWidth(cellMaxWidth())
+			tableCell.SetMaxWidth(table.cellLimit(j))
 
 			if i == 0 {
 				tableCell.SetAttributes(tcell.AttrBold)
@@ -685,7 +696,7 @@ func (table *ResultsTable) AddInsertedRows() {
 
 		for j, cell := range row {
 			tableCell := tview.NewTableCell(escapeText(cell.Value.(string)))
-			tableCell.SetMaxWidth(cellMaxWidth())
+			tableCell.SetMaxWidth(table.cellLimit(j))
 			tableCell.SetReference(inserts[i].PrimaryKeyInfo[0].Value)
 
 			tableCell.SetTextColor(app.Styles.PrimaryTextColor)
@@ -699,7 +710,7 @@ func (table *ResultsTable) AddInsertedRows() {
 func (table *ResultsTable) AppendNewRow(cells []models.CellValue, index int, UUID string) {
 	for i, cell := range cells {
 		tableCell := tview.NewTableCell(escapeText(cell.Value.(string)))
-		tableCell.SetMaxWidth(cellMaxWidth())
+		tableCell.SetMaxWidth(table.cellLimit(i))
 		// Appended rows have a reference to the row UUID so we can identify them later
 		// Also, rows that have columns marked to be UPDATED will have a reference to the type of the new value (NULL, EMPTY, DEFAULT)
 		// So, the cell reference will be used to determine if the row/column is an inserted row or if it's an UPDATED row
@@ -1218,6 +1229,7 @@ func (table *ResultsTable) subscribeToEditorChanges() {
 			// a read-only connection before it reaches the driver.
 			if table.ReadOnly {
 				if err := drivers.ValidateQueryForReadOnly(query); err != nil {
+					table.Editor.NoteRunResult(true)
 					App.QueueUpdateDraw(func() {
 						table.SetError("Cannot execute mutation query: Connection is in read-only mode", nil)
 						table.SetLoading(false)
@@ -1601,6 +1613,59 @@ func (table *ResultsTable) addEditorQueryToHistory(query string) {
 	}
 }
 
+// noteConnection tells the monitor of the connection how a use of the database
+// ended, so that the bar can show a connection that is lost.
+func (table *ResultsTable) noteConnection(err error) {
+	if table.Home != nil {
+		table.Home.connMonitor.Note(err)
+	}
+}
+
+// tabBadge is what the tab of this table says about it: whether it has a place
+// for a mark at all (only the tabs of editors do), and the mark. The mark is
+// chosen by tabMark.
+func (table *ResultsTable) tabBadge() (slot bool, mark string) {
+	if table.Editor == nil || table.Editor.ed == nil {
+		return false, ""
+	}
+
+	return true, tabMark(table.IsQueryActive(), table.Editor.RunFailed(), table.Editor.Modified())
+}
+
+// recordEditorOutcome tells the history how a query from the editor ended: the
+// status, how long it took, and the rows it gave (a negative count is "not
+// known", as for a statement that changes data).
+func (table *ResultsTable) recordEditorOutcome(canceled bool, query string, err error, rows int, elapsed time.Duration) {
+	outcome := models.QueryOutcome{Status: models.QueryStatusOK, Duration: elapsed}
+
+	switch {
+	case canceled || errors.Is(err, context.Canceled):
+		outcome.Status = models.QueryStatusCanceled
+	case err != nil:
+		outcome.Status = models.QueryStatusError
+		outcome.Error = err.Error()
+	}
+
+	// A failed or canceled query may still have shown some rows; a count of
+	// zero says nothing there.
+	if rows > 0 || (rows == 0 && outcome.Status == models.QueryStatusOK) {
+		outcome.Rows = &rows
+	}
+
+	if table.Editor != nil {
+		table.Editor.NoteRunResult(outcome.Status == models.QueryStatusError)
+	}
+
+	// A canceled query says nothing about the link.
+	if outcome.Status != models.QueryStatusCanceled {
+		table.noteConnection(err)
+	}
+
+	if recordErr := history.RecordQueryOutcome(table.connectionIdentifier, query, outcome); recordErr != nil {
+		logger.Error("Failed to record the outcome of a SQL-editor query", map[string]any{"error": recordErr, "query": query, "connection": table.connectionIdentifier})
+	}
+}
+
 func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editorQueryRun, query string) {
 	if run != nil && run.cancel != nil {
 		defer run.cancel()
@@ -1615,6 +1680,10 @@ func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editor
 	table.addEditorQueryToHistory(query)
 	result, err := table.streamEditorQuery(ctx, run, query)
 	elapsed := time.Since(run.started)
+	// It runs when the function ends, after the result has been handed to the
+	// UI, so that writing the history file never delays the first rows.
+	// The context is asked now: it is canceled again when the function ends.
+	defer table.recordEditorOutcome(ctx.Err() != nil, query, err, result.Rows, elapsed)
 	if !table.isCurrentEditorQuery(run) {
 		return
 	}
@@ -1690,6 +1759,7 @@ func (table *ResultsTable) runEditorDMLQuery(ctx context.Context, run *editorQue
 	table.addEditorQueryToHistory(query)
 	result, err := table.DBDriver.ExecuteDMLStatement(ctx, run.database, query)
 	elapsed := time.Since(run.started)
+	defer table.recordEditorOutcome(ctx.Err() != nil, query, err, -1, elapsed)
 	ddl := isSchemaMutatingQuery(query)
 	if err == nil && ddl {
 		if table.Home != nil {
@@ -1860,6 +1930,10 @@ func (table *ResultsTable) SetRecords(rows [][]string) {
 	table.state.searchFull = nil
 	table.state.searchQuery = ""
 	table.state.records = rows
+	// These are a new result, whose columns get their widths again, unless
+	// they are the rows that were shown, sorted.
+	table.sizerStale = !table.sizerKeep
+	table.sizerKeep = false
 	if table.Editor != nil && len(rows) > 0 {
 		table.state.editorResultAvailable = true
 	}
@@ -1882,6 +1956,7 @@ func (table *ResultsTable) scrollRows(delta int) {
 
 func (table *ResultsTable) SetColumns(columns [][]string) {
 	table.state.columns = columns
+	table.applyColumnTypes()
 }
 
 func (table *ResultsTable) SetConstraints(constraints [][]string) {
@@ -2261,6 +2336,8 @@ func (table *ResultsTable) fetchRecords(sort string, onError func(), onSuccess f
 
 		page, visibleRows, err := FetchRecordsPage(ctx, table.DBDriver, databaseName, tableName, where, sort, offset, pageSize)
 		elapsed := time.Since(started)
+		// A load that is no longer wanted still tells whether the link works.
+		table.noteConnection(err)
 		logDatabaseOperation(ctx, "fetch_records", started, map[string]any{
 			"database": databaseName,
 			"table":    tableName,
@@ -2358,7 +2435,7 @@ func (table *ResultsTable) updateSortHeader(column, direction string) {
 	for i, columnName := range columnNames {
 		tableCell := tview.NewTableCell(columnName)
 		tableCell.SetSelectable(false)
-		tableCell.SetMaxWidth(cellMaxWidth())
+		tableCell.SetMaxWidth(table.cellLimit(i))
 		tableCell.SetAttributes(tcell.AttrBold)
 		tableCell.SetTextColor(app.Styles.PrimaryTextColor)
 		if columnName == column {

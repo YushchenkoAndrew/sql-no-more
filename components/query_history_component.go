@@ -2,7 +2,6 @@ package components
 
 import (
 	"sort"
-	"strings"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -14,6 +13,9 @@ import (
 	"github.com/jorgerojas26/lazysql/lib"
 	"github.com/jorgerojas26/lazysql/models"
 )
+
+// historyQueryColumn is the column of the query in the table of the history.
+const historyQueryColumn = 4
 
 // QueryHistoryState holds the state for the QueryHistoryComponent.
 type QueryHistoryState struct {
@@ -87,7 +89,11 @@ func NewQueryHistoryComponent(connectionIdentifier string, onSelect func(query s
 			return nil
 		case commands.Copy:
 			row, _ := qhc.table.GetSelection()
-			queryStr := qhc.table.GetCell(row, 1).GetReference().(string)
+			if row < 1 || row-1 >= len(qhc.displayedHistory) {
+				return event
+			}
+
+			queryStr := qhc.displayedHistory[row-1].QueryText
 
 			clipboard := lib.NewClipboard()
 
@@ -152,19 +158,31 @@ func (qhc *QueryHistoryComponent) populateTable(items []models.QueryHistoryItem)
 		return qhc.displayedHistory[i].Timestamp.After(qhc.displayedHistory[j].Timestamp)
 	})
 
-	headers := []string{"Timestamp", "Query"}
+	// The query is the last column and takes what the others leave.
+	headers := []string{" ", "When", "Took", "Rows", "Query"}
 	for c, header := range headers {
+		expansion := 0
+		if c == historyQueryColumn {
+			expansion = 1
+		}
+
 		qhc.table.SetCell(0, c, tview.NewTableCell(header).
 			SetSelectable(false).
 			SetTextColor(app.Styles.TertiaryTextColor).
-			SetAlign(tview.AlignCenter).SetExpansion(c))
+			SetAlign(tview.AlignCenter).SetExpansion(expansion))
 	}
 
 	for r, item := range qhc.displayedHistory {
-		qhc.table.SetCell(r+1, 0, tview.NewTableCell(item.Timestamp.Format("2006-01-02 15:04:05")).SetMaxWidth(20))
-		queryCell := tview.NewTableCell(item.QueryText).SetExpansion(1)
+		mark, markColor := historyMark(item)
+
+		qhc.table.SetCell(r+1, 0, tview.NewTableCell(mark).SetTextColor(markColor))
+		qhc.table.SetCell(r+1, 1, tview.NewTableCell(item.Timestamp.Local().Format("2006-01-02 15:04:05")).SetMaxWidth(20))
+		qhc.table.SetCell(r+1, 2, tview.NewTableCell(historyDuration(item)).SetAlign(tview.AlignRight))
+		qhc.table.SetCell(r+1, 3, tview.NewTableCell(historyRows(item)).SetAlign(tview.AlignRight))
+
+		queryCell := tview.NewTableCell(escapeText(historyQueryLine(item.QueryText))).SetExpansion(1)
 		queryCell.SetReference(item.QueryText)
-		qhc.table.SetCell(r+1, 1, queryCell)
+		qhc.table.SetCell(r+1, historyQueryColumn, queryCell)
 	}
 
 	if len(qhc.displayedHistory) > 0 {
@@ -173,19 +191,7 @@ func (qhc *QueryHistoryComponent) populateTable(items []models.QueryHistoryItem)
 }
 
 func (qhc *QueryHistoryComponent) filterTable(filterText string) {
-	filterText = strings.ToLower(strings.TrimSpace(filterText))
-	if filterText == "" {
-		qhc.populateTable(qhc.originalHistory)
-		return
-	}
-
-	var filteredHistory []models.QueryHistoryItem
-	for _, item := range qhc.originalHistory {
-		if strings.Contains(strings.ToLower(item.QueryText), filterText) {
-			filteredHistory = append(filteredHistory, item)
-		}
-	}
-	qhc.populateTable(filteredHistory)
+	qhc.populateTable(filterHistory(qhc.originalHistory, filterText))
 }
 
 // GetPrimitive returns the primitive for this component.
@@ -197,7 +203,7 @@ func (qhc *QueryHistoryComponent) GetPrimitive() tview.Primitive {
 func (qhc *QueryHistoryComponent) SetIsFiltering(filtering bool) {
 	qhc.state.isFiltering = filtering
 	if filtering {
-		qhc.table.SetTitle(" Query History (Filtered) ")
+		qhc.table.SetTitle(" Query History (Filtered · ! shows the failed) ")
 	} else {
 		qhc.table.SetTitle(" Query History (Newest First) ")
 	}

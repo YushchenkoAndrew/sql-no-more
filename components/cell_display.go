@@ -68,6 +68,7 @@ func (content *visibleColumnContent) displayCell(cell *tview.TableCell) *tview.T
 func (content *visibleColumnContent) forgetShown() {
 	clear(content.shown)
 	clear(content.cut)
+	clear(content.padded)
 }
 
 // cutLeft is the text without its first cut characters of width. A wide
@@ -141,6 +142,10 @@ func (content *visibleColumnContent) cutCell(cell *tview.TableCell) *tview.Table
 // cellPosition is where the cell was drawn last: x, y and width on the screen.
 func (table *ResultsTable) cellPosition(cell *tview.TableCell) (x, y, width int) {
 	if table.columnView != nil {
+		if padded, ok := table.columnView.padded[cell]; ok {
+			cell = padded
+		}
+
 		if cut, ok := table.columnView.cut[cell]; ok {
 			return cut.GetLastPosition()
 		}

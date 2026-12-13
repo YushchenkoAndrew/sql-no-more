@@ -22,3 +22,21 @@ func capCellWidth(configured int) int {
 func cellMaxWidth() int {
 	return capCellWidth(app.App.Config().MaxCellWidth)
 }
+
+// autoColumnWidth says whether the columns are sized from their content (see
+// column_sizing.go). It is on unless the configuration turns it off.
+func autoColumnWidth() bool {
+	config := app.App.Config()
+
+	return config == nil || !config.DisableAutoColumnWidth
+}
+
+// cellLimit is the widest that a cell of the column is drawn: the width that
+// the column has been given, or MaxCellWidth for a column that has none.
+func (table *ResultsTable) cellLimit(column int) int {
+	if width := table.sizer.width(column); width > 0 {
+		return width
+	}
+
+	return cellMaxWidth()
+}

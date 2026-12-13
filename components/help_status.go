@@ -20,12 +20,32 @@ type hint struct {
 	key string
 }
 
+// HelpStatus is the list of keys of the bar at the bottom. It keeps the keys
+// and fits as many of them as the width of the bar allows.
 type HelpStatus struct {
 	*tview.TextView
+
+	state *hintState
+}
+
+// hintState is what the bar remembers between draws.
+type hintState struct {
+	entries []hintEntry
+	// width is the room that the keys have; 0 means all that they need.
+	width int
+	shown string
+}
+
+// hintEntry is one key of the bar as it is drawn.
+type hintEntry struct {
+	text  string
+	width int
+	// pinned keys stay when the bar is too narrow for all of them.
+	pinned bool
 }
 
 func NewHelpStatus() HelpStatus {
-	status := HelpStatus{tview.NewTextView().SetDynamicColors(true)}
+	status := HelpStatus{TextView: tview.NewTextView().SetDynamicColors(true), state: &hintState{}}
 
 	status.SetTextColor(app.Styles.PrimaryTextColor)
 	status.SetBackgroundColor(app.Styles.PrimitiveBackgroundColor)
@@ -58,10 +78,10 @@ func keyFor(cmd commands.Command, groups ...string) string {
 }
 
 func (status *HelpStatus) UpdateText(hints []hint, groups ...string) {
-	var text strings.Builder
-
 	keyColor := colorTag(app.Styles.SecondaryTextColor)
 	resetColor := "[-]"
+
+	entries := make([]hintEntry, 0, len(hints))
 
 	for _, h := range hints {
 		key := h.key
@@ -74,14 +94,95 @@ func (status *HelpStatus) UpdateText(hints []hint, groups ...string) {
 			continue
 		}
 
-		if text.Len() > 0 {
-			text.WriteString("  ")
-		}
-
-		text.WriteString(h.label + ": " + keyColor + escapeText(key) + resetColor)
+		entries = append(entries, hintEntry{
+			text:   h.label + ": " + keyColor + escapeText(key) + resetColor,
+			width:  plainWidth(h.label + ": " + key),
+			pinned: h.cmd == commands.HelpPopup && h.key == "",
+		})
 	}
 
-	status.SetText(" " + text.String())
+	status.state.entries = entries
+	status.render()
+}
+
+// hintSeparator is what is put between two keys of the bar.
+const hintSeparator = "  "
+
+// NeededWidth is how wide the bar is with all its keys.
+func (status *HelpStatus) NeededWidth() int {
+	return 1 + joinedWidth(status.state.entries)
+}
+
+func joinedWidth(entries []hintEntry) int {
+	width := 0
+
+	for i, entry := range entries {
+		if i > 0 {
+			width += len(hintSeparator)
+		}
+
+		width += entry.width
+	}
+
+	return width
+}
+
+// Fit gives the keys the room that they have. The keys that come last are the
+// first to go; the key of the help stays.
+func (status *HelpStatus) Fit(width int) {
+	if status.state.width == width {
+		return
+	}
+
+	status.state.width = width
+	status.render()
+}
+
+// fitHints keeps the entries that fit in width (the blank at the start of the
+// line included). It drops the last ones first, and never a pinned one.
+func fitHints(entries []hintEntry, width int) []hintEntry {
+	if width <= 0 || 1+joinedWidth(entries) <= width {
+		return entries
+	}
+
+	kept := append([]hintEntry(nil), entries...)
+
+	for 1+joinedWidth(kept) > width {
+		drop := -1
+
+		for i := len(kept) - 1; i >= 0; i-- {
+			if !kept[i].pinned {
+				drop = i
+
+				break
+			}
+		}
+
+		if drop < 0 {
+			break
+		}
+
+		kept = append(kept[:drop], kept[drop+1:]...)
+	}
+
+	return kept
+}
+
+func (status *HelpStatus) render() {
+	kept := fitHints(status.state.entries, status.state.width)
+
+	texts := make([]string, len(kept))
+	for i, entry := range kept {
+		texts[i] = entry.text
+	}
+
+	text := " " + strings.Join(texts, hintSeparator)
+	if text == status.state.shown {
+		return
+	}
+
+	status.state.shown = text
+	status.SetText(text)
 }
 
 func (status *HelpStatus) SetStatusOnTree() {
@@ -110,6 +211,7 @@ func (status *HelpStatus) SetStatusOnEditorView() {
 		{label: "Normal mode", key: "<Esc>"},
 		{label: "Tabs", key: "[ ]"},
 		{label: "Close tab", key: "<Ctrl-W>"},
+		{label: "Duplicate tab", key: keyFor(commands.DuplicateTab, app.TableGroup)},
 		{label: "Zoom", cmd: commands.ZoomPane},
 		{label: "Tree", cmd: commands.MoveLeft},
 	}, app.EditorGroup, app.HomeGroup, app.GlobalGroup)

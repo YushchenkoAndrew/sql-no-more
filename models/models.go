@@ -27,6 +27,7 @@ type AppConfig struct {
 	MaxQueryHistoryPerConnection int
 	TreeWidth                    int
 	MaxCellWidth                 int
+	DisableAutoColumnWidth       bool
 	JSONViewerWordWrap           bool
 	TreeFilter                   bool
 	EscLeavesEditor              bool
@@ -205,4 +206,29 @@ type SidebarEditingCommitParams struct {
 type QueryHistoryItem struct {
 	QueryText string
 	Timestamp time.Time
+
+	// How the last run of the query ended. They are empty for an entry that is
+	// still running, for one written before they existed, and for a statement
+	// that was not run from the editor (a saved edit of a row, say).
+	Status     string `json:",omitempty"`
+	DurationMs int64  `json:",omitempty"`
+	// Rows is a pointer so that "0 rows" can be told from "not known".
+	Rows  *int   `json:",omitempty"`
+	Error string `json:",omitempty"`
+}
+
+// The ways a run of a query can end, as they are kept in the history.
+const (
+	QueryStatusOK       = "ok"
+	QueryStatusError    = "error"
+	QueryStatusCanceled = "canceled"
+)
+
+// QueryOutcome is what the history is told when a query ends.
+type QueryOutcome struct {
+	Status   string
+	Duration time.Duration
+	// Rows is nil when the number of rows is not known.
+	Rows  *int
+	Error string
 }

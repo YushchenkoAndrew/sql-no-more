@@ -69,6 +69,7 @@ func (table *ResultsTable) sortResults(column int, direction string) {
 	row, _ := table.GetSelection()
 	sorted := sortRowsByColumn(rows, column, direction == "DESC")
 
+	table.sizerKeep = true
 	table.SetRecords(sorted)
 	table.UpdateRows(sorted)
 	table.updateSortHeader(name, direction)

@@ -9,10 +9,6 @@ import (
 	"github.com/jorgerojas26/lazysql/app"
 )
 
-type Header struct {
-	*tview.TextView
-}
-
 type TabContent interface {
 	GetPrimitive() tview.Primitive
 }
@@ -112,9 +108,10 @@ func NewTabbedPane() *TabbedPane {
 
 func (t *TabbedPane) AppendTab(name string, content TabContent, reference string) {
 	textView := tview.NewTextView()
-	textView.SetText(name)
+	textView.SetText(tview.Escape(name))
 	textView.SetTextAlign(tview.AlignCenter)
-	item := &Header{textView}
+	textView.SetDynamicColors(true)
+	item := &Header{TextView: textView}
 
 	newTab := &Tab{
 		Content:   content,
@@ -122,6 +119,8 @@ func (t *TabbedPane) AppendTab(name string, content TabContent, reference string
 		Header:    item,
 		Reference: reference,
 	}
+
+	item.tab = newTab
 
 	t.state.Length++
 
@@ -136,7 +135,12 @@ func (t *TabbedPane) AppendTab(name string, content TabContent, reference string
 		t.state.CurrentTab = newTab
 	}
 
-	t.headerWidths = append(t.headerWidths, len(newTab.Name)+2)
+	slot := false
+	if badger, ok := content.(tabBadger); ok {
+		slot, _ = badger.tabBadge()
+	}
+
+	t.headerWidths = append(t.headerWidths, tabHeaderWidth(newTab.Name, slot))
 	t.rebuildHeaderStrip()
 
 	t.HighlightTabHeader(newTab)

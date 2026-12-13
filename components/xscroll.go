@@ -36,11 +36,13 @@ func spansTotal(spans []columnSpan) int {
 	return last.start + last.width
 }
 
-// columnSpans measures the visible columns the way tview does when it draws
-// them: the widest text of the column among the header and the rows that are on
-// screen, held to the largest width of a cell, and one character between two
-// columns. Only the rows that are shown are looked at: with thousands of rows
-// the measuring of all of them for every frame is what made the table slow.
+// columnSpans measures the visible columns the way tview draws them: a column
+// that has its width from the sizing (see column_sizing.go) has that width;
+// another one is as wide as the widest text of the column among the header and
+// the rows that are on screen, held to the largest width of a cell. One
+// character is left between two columns. Only the rows that are shown are
+// looked at: with thousands of rows the measuring of all of them for every
+// frame is what made the table slow.
 // The slice that is given is used again when it is long enough.
 func (table *ResultsTable) columnSpans(spans []columnSpan, rowOffset, lines int) []columnSpan {
 	columns := table.Table.GetColumnCount()
@@ -58,10 +60,16 @@ func (table *ResultsTable) columnSpans(spans []columnSpan, rowOffset, lines int)
 	start := 0
 
 	for column := 0; column < columns; column++ {
-		width := table.cellWidth(0, column)
+		// A column that has been sized is as wide as it was given, whatever
+		// is on the screen: nothing is measured.
+		width := table.sizer.width(table.realColumn(column))
 
-		for row := first; row < last; row++ {
-			width = max(width, table.cellWidth(row, column))
+		if width <= 0 {
+			width = table.cellWidth(0, column)
+
+			for row := first; row < last; row++ {
+				width = max(width, table.cellWidth(row, column))
+			}
 		}
 
 		spans[column] = columnSpan{start: start, width: width}

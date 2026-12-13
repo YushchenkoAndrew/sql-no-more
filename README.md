@@ -33,6 +33,9 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **Rows to queries.** `c` turns a result row into an `UPDATE`, `d` into a `DELETE`, each in a new tab. The table is found from the query and its primary key, joins included. Nothing runs until you run it.
 - **Explain in one key.** `Ctrl-A` copies the query to a new tab and runs `EXPLAIN ANALYZE`, with full scans in red and index lookups in green. Only reading queries are analyzed; an `UPDATE` or `DELETE` is explained, never run.
 - **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay. `Enter` shows the whole tree again with the cursor on the match, and `n` / `N` go to the other matches (`TreeFilter = false` only jumps from match to match, without hiding anything).
+- **History that tells what happened.** The query history marks every run as worked, failed or stopped, with its time and row count, and `/` then `!` narrows it to the failures.
+- **Know where you are.** The line at the bottom shows the keys that work where the cursor is, and at its right the connection (`● PostgreSQL · localhost:5432 · focalpoint · READ ONLY`, a file name alone for SQLite), the state of the query of the editor, and the row and column of the cursor in the results. A connection that is lost says `DISCONNECTED` in red while the app tries it again every few seconds. It shows no user name and no password.
+- **Tabs that tell you.** The tab of an editor carries `●` when you have typed text that has not been run (it would be lost with the tab), `▶` while its query runs and `✗` when the last run failed and the text is still the one that failed.
 - **How long it took.** The title of the results shows the time of the query at its right (`[^j] Results · 83 ms`, `· 2.35 s`) for queries run in the editor.
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
 - **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results, or a long name in the tree.
@@ -113,7 +116,9 @@ sql-no-more --config ./my.toml   # another config file
 | `Ctrl-E` | new editor tab |
 | mouse wheel | over the results it moves the row by one for a notch and faster for a long spin; sideways (touchpad, or `Ctrl` + wheel) it moves by single characters, not by columns, and gains speed the longer the swipe goes. Every second row of the results is a little darker |
 | `Ctrl-Z` | maximise the window you are in, and put it back with a second press: the tree takes the whole width; in the tabs the tree is hidden and, in an editor tab, the editor or the results takes the whole tab. The JSON and preview popups fill the screen the same way. Moving to another window ends it |
+| `F4` | query history (and saved queries). Every query from the editor is listed with a mark for how it ended (`✓` worked, `✗` failed, `⊘` stopped), when it ran, how long it took and how many rows it gave. `/` filters by the text of the query or of its error; start the filter with `!` to see only the failed ones (`!users`). `Enter` opens the query in the editor, `y` copies it, `s` saves it. Entries from before these columns were kept show them blank |
 | `Ctrl-W` | close the current tab (also while typing in the editor) |
+| `Ctrl-G` | duplicate the editor tab (also while typing): the same query, the cursor where it is and the same database, in a new tab named `Editor copy`. The copy has its own text, its own undo history (empty) and no results, and nothing of the original is run again |
 | `[` `]` | previous · next tab |
 | `Ctrl-C` | quit, no questions |
 
@@ -164,7 +169,8 @@ Config file: `~/.config/lazysql/config.toml` (the same place as lazysql).
 EnterRunsQuery = true            # Enter in Normal mode runs the query
 EscLeavesEditor = false         # true: Esc in Normal mode goes to the results
 TreeFilter = true                # / in the tree shows only the matches and their parents; false walks from match to match with n / N
-MaxCellWidth = 32               # widest a cell of the results is drawn, in columns of the screen; a longer value ends in an ellipsis (Ctrl-V shows it whole). 0 = no limit
+MaxCellWidth = 32               # widest a column of the results is, in columns of the screen; a longer value ends in an ellipsis (Ctrl-V shows it whole). 0 = no limit
+DisableAutoColumnWidth = false  # true: the columns are not sized from their content (see below), tview sizes them from the rows on the screen
 
 [theme]
 Preset = "sqlit"                 # see the list below
@@ -177,6 +183,24 @@ Border = "#6D8DC4"               # override single colors
 Presets: `sqlit` (default), `lazygit`, `default`, `light`, `dracula`, `gruvbox-dark`, `solarized-light`, `nord`, `tokyo-night`, `catppuccin-mocha`.
 
 `Transparent` also turns off the highlight of the line with the cursor and the tint of every second row, so the whole table lets the window show through. Transparency is the terminal's job. Set its opacity, for example kitty `background_opacity 0.8`, alacritty `opacity = 0.8`, ghostty `background-opacity = 0.8`.
+
+### How wide a column is
+
+Each column of the results is given one width when the result arrives, and keeps it: moving the cursor, scrolling, hiding a column or redrawing never changes it.
+
+```
+width = clamp(4, max(header, values), MaxCellWidth)
+```
+
+- **values** is the width that 90 % of a bounded sample of the values fit in (95 % for `TEXT`, the widest value for numbers, dates and the like), not the widest value. One long value does not decide the width: it ends in an ellipsis and `Ctrl-V` shows it whole. A value that is only a little wider than that (a fifth, two characters at least) is shown whole.
+- **sample**: the first 1024 rows, all of them; after that every 16th row, 4096 rows at most. So the width of a result of up to 1024 rows does not depend on how it is sorted.
+- **type**, when the table's metadata has it, sets what the values need at least and at most: a boolean 5, a UUID 36 (shown whole even when `MaxCellWidth` is smaller), a date 10, a timestamp 19, a `numeric(p,s)` its precision (up to 16), JSON 8, an integer 20 at most, a `varchar(n)` n at most. Types are matched by their words, not by the names of one database, so PostgreSQL, MySQL, SQLite, SQL Server and ClickHouse work alike. The result of a query has no types; its values are sized the same way, and a column that holds only UUIDs is taken for one.
+- **the header** is always shown whole (up to the limit). The header of a table keeps 2 more characters for the arrow of the sort.
+- **NULL** always fits.
+- **rows that arrive later** (a query that streams) can make a column wider, never narrower. A new query, or a new page, sizes the columns again; the same rows sorted, searched or shown again keep their widths.
+- Widths are widths on the screen: wide (CJK) characters count 2, combining marks 0.
+
+`DisableAutoColumnWidth = true` brings back the old behaviour, where tview sizes a column from the rows that are on the screen at the time.
 
 ## Troubleshooting
 

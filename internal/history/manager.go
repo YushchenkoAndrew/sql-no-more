@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jorgerojas26/lazysql/app"
@@ -120,77 +121,142 @@ func ReadHistory(filePath string, _ int) ([]models.QueryHistoryItem, error) {
 	return items, nil
 }
 
-// AddQueryToHistory adds a query to the history for the given connection.
-// It ensures the history does not exceed the configured limit and avoids immediate duplicates.
-func AddQueryToHistory(connectionIdentifier string, queryText string) error {
-	if strings.TrimSpace(queryText) == "" {
-		logger.Info("Attempted to add empty query to history, skipping.", map[string]any{"connection": connectionIdentifier})
-		return nil // Don't add empty or whitespace-only queries
-	}
+// fileLock keeps the read-modify-write of a history file whole. A query is
+// added by the goroutine that runs it and its outcome is recorded by the same
+// one a moment later, while another tab may be doing the same.
+var fileLock sync.Mutex
 
+// maxErrorLength is how much of an error message is kept in the history.
+const maxErrorLength = 200
+
+// loadForUpdate reads the history of a connection, newest first. A file that
+// cannot be read is treated as empty, which makes the next write replace it.
+func loadForUpdate(connectionIdentifier string) (string, []models.QueryHistoryItem, error) {
 	historyFilePath, err := GetHistoryFilePath(connectionIdentifier)
 	if err != nil {
-		return fmt.Errorf("failed to get history file path for AddQueryToHistory: %w", err)
+		return "", nil, fmt.Errorf("failed to get history file path: %w", err)
 	}
 
 	items, err := ReadHistory(historyFilePath, 0) // Limit is managed on write
 	if err != nil {
-		// If ReadHistory failed (e.g. corrupted JSON), it returns an error and empty items.
-		// We log this and proceed with an empty list, effectively overwriting corrupted history.
 		logger.Warn("Error reading existing history, will proceed as if history is empty or create new.", map[string]any{"path": historyFilePath, "error": err, "connection": connectionIdentifier})
-		items = []models.QueryHistoryItem{} // Reset to ensure we don't append to potentially problematic data
+		items = []models.QueryHistoryItem{}
 	}
 
-	// Avoid adding duplicate of the most recent query by updating its timestamp
-	// Sort by timestamp descending to easily check the latest
+	sortNewestFirst(items)
+
+	return historyFilePath, items, nil
+}
+
+func sortNewestFirst(items []models.QueryHistoryItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].Timestamp.After(items[j].Timestamp)
 	})
+}
 
-	if len(items) > 0 && items[0].QueryText == queryText {
-		logger.Info("Query is identical to the most recent history entry, updating timestamp.", map[string]any{"connection": connectionIdentifier})
-		items[0].Timestamp = time.Now().UTC()
-	} else {
-		newItem := models.QueryHistoryItem{
-			QueryText: queryText,
-			Timestamp: time.Now().UTC(),
-		}
-		items = append(items, newItem) // Add as a new entry
-	}
+// writeItems keeps the newest entries that the limit allows and writes them.
+func writeItems(historyFilePath, connectionIdentifier string, items []models.QueryHistoryItem) error {
+	sortNewestFirst(items)
 
-	// Re-sort by timestamp descending (newest first) after potential addition or timestamp update
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Timestamp.After(items[j].Timestamp)
-	})
-
-	// Enforce history limit
 	limit := app.App.Config().MaxQueryHistoryPerConnection
 	if limit <= 0 { // Ensure a positive limit, fallback to a default
 		limit = 100
-		logger.Info("MaxQueryHistoryPerConnection is not set or invalid, using default limit.", map[string]any{"defaultLimit": limit, "connection": connectionIdentifier})
 	}
 
 	if len(items) > limit {
 		items = items[:limit] // Keep only the newest 'limit' items
 	}
 
-	// Write updated history back to file
 	data, err := json.MarshalIndent(items, "", "  ") // Use MarshalIndent for readability
 	if err != nil {
 		return fmt.Errorf("failed to marshal history items for %s: %w", connectionIdentifier, err)
 	}
 
-	// Ensure directory exists (GetHistoryFilePath should do this, but good for robustness before write)
-	historyDir := filepath.Dir(historyFilePath)
-	if err := os.MkdirAll(historyDir, 0700); err != nil { // 0700: rwx for user only
-		return fmt.Errorf("failed to ensure history directory exists %s for %s: %w", historyDir, connectionIdentifier, err)
+	if err := os.MkdirAll(filepath.Dir(historyFilePath), 0700); err != nil { // 0700: rwx for user only
+		return fmt.Errorf("failed to ensure history directory exists for %s: %w", connectionIdentifier, err)
 	}
 
-	err = os.WriteFile(historyFilePath, data, 0600) // 0600: rw for user only
-	if err != nil {
+	if err := os.WriteFile(historyFilePath, data, 0600); err != nil { // 0600: rw for user only
 		return fmt.Errorf("failed to write history file %s for %s: %w", historyFilePath, connectionIdentifier, err)
 	}
 
-	logger.Info("Query successfully added/updated in history.", map[string]any{"connection": connectionIdentifier, "path": historyFilePath})
 	return nil
+}
+
+// AddQueryToHistory adds a query to the history for the given connection.
+// It ensures the history does not exceed the configured limit and avoids immediate duplicates.
+// The outcome of the run is added later with RecordQueryOutcome.
+func AddQueryToHistory(connectionIdentifier string, queryText string) error {
+	if strings.TrimSpace(queryText) == "" {
+		logger.Info("Attempted to add empty query to history, skipping.", map[string]any{"connection": connectionIdentifier})
+		return nil // Don't add empty or whitespace-only queries
+	}
+
+	fileLock.Lock()
+	defer fileLock.Unlock()
+
+	historyFilePath, items, err := loadForUpdate(connectionIdentifier)
+	if err != nil {
+		return fmt.Errorf("AddQueryToHistory: %w", err)
+	}
+
+	if len(items) > 0 && items[0].QueryText == queryText {
+		// The same query again: the entry moves to the top and forgets how it
+		// ended, because this run has not ended yet.
+		items[0] = models.QueryHistoryItem{QueryText: queryText, Timestamp: time.Now().UTC()}
+	} else {
+		items = append(items, models.QueryHistoryItem{QueryText: queryText, Timestamp: time.Now().UTC()})
+	}
+
+	return writeItems(historyFilePath, connectionIdentifier, items)
+}
+
+// RecordQueryOutcome tells the history how the newest run of a query ended. It
+// does nothing when the query is not in the history, or when its newest entry
+// already has an outcome (a run that was replaced by a newer one).
+func RecordQueryOutcome(connectionIdentifier, queryText string, outcome models.QueryOutcome) error {
+	if strings.TrimSpace(queryText) == "" || outcome.Status == "" {
+		return nil
+	}
+
+	fileLock.Lock()
+	defer fileLock.Unlock()
+
+	historyFilePath, items, err := loadForUpdate(connectionIdentifier)
+	if err != nil {
+		return fmt.Errorf("RecordQueryOutcome: %w", err)
+	}
+
+	for i := range items {
+		if items[i].QueryText != queryText {
+			continue
+		}
+
+		if items[i].Status != "" {
+			return nil
+		}
+
+		items[i].Status = outcome.Status
+		items[i].DurationMs = outcome.Duration.Milliseconds()
+		items[i].Rows = outcome.Rows
+		items[i].Error = shortError(outcome.Error)
+
+		return writeItems(historyFilePath, connectionIdentifier, items)
+	}
+
+	return nil
+}
+
+// shortError keeps the first line of an error, cut to maxErrorLength.
+func shortError(message string) string {
+	message = strings.TrimSpace(message)
+	if i := strings.IndexByte(message, '\n'); i >= 0 {
+		message = message[:i]
+	}
+
+	if runes := []rune(message); len(runes) > maxErrorLength {
+		message = string(runes[:maxErrorLength-1]) + "…"
+	}
+
+	return message
 }

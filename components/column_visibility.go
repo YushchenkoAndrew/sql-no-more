@@ -23,6 +23,11 @@ type visibleColumnContent struct {
 	// cutCell). cutChars is 0 when no column is cut.
 	cutColumn, cutChars int
 	cut                 map[*tview.TableCell]*tview.TableCell
+	// widthOf is the width that the sizing gave a column, by its place in the
+	// cells; padded holds the headers that are drawn as wide as that (see
+	// paddedHeader).
+	widthOf func(column int) int
+	padded  map[*tview.TableCell]*tview.TableCell
 }
 
 func (content *visibleColumnContent) GetCell(row, column int) *tview.TableCell {
@@ -34,6 +39,9 @@ func (content *visibleColumnContent) GetCell(row, column int) *tview.TableCell {
 		column = content.columns[column]
 	}
 	cell := content.cells.GetCell(row, column)
+	if row == 0 {
+		cell = content.paddedHeader(cell, column)
+	}
 	if cut {
 		return content.cutCell(cell)
 	}
@@ -77,7 +85,10 @@ func (table *ResultsTable) initColumnVisibility() {
 			cells.SetCell(row, column, table.GetCell(row, column))
 		}
 	}
-	table.columnView = &visibleColumnContent{cells: cells}
+	table.columnView = &visibleColumnContent{
+		cells:   cells,
+		widthOf: func(column int) int { return table.sizer.width(column) },
+	}
 	table.SetContent(table.columnView)
 	if table.Pagination != nil {
 		table.Pagination.SetTitleAlign(tview.AlignRight)
@@ -225,4 +236,13 @@ func (table *ResultsTable) showColumnVisibility() {
 	picker.updateStatus()
 	mainPages.AddPage(page, picker, true, true)
 	app.App.SetFocus(picker.list)
+}
+
+// realColumn is the column of the cells that is drawn in the visible column.
+func (table *ResultsTable) realColumn(visible int) int {
+	if table.columnView != nil && visible >= 0 && visible < len(table.columnView.columns) {
+		return table.columnView.columns[visible]
+	}
+
+	return visible
 }

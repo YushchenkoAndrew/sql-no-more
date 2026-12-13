@@ -2,6 +2,7 @@ package vimedit
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 const maxUndo = 200
@@ -205,6 +206,29 @@ func (e *Editor) SetText(text string, cursorAtEnd bool) {
 		e.clampNormal()
 	}
 	e.rev++
+}
+
+// SetCursor moves the cursor to a line and a byte column of the buffer. What is
+// out of the buffer is brought back into it, and a column in the middle of a
+// character moves to the start of that character. The text and the undo
+// history are not touched.
+func (e *Editor) SetCursor(row, col int) {
+	row = min(max(row, 0), e.lastRow())
+	line := e.lines[row]
+	col = min(max(col, 0), len(line))
+
+	for col > 0 && col < len(line) && !utf8.RuneStart(line[col]) {
+		col--
+	}
+
+	e.cur = Pos{row, col}
+	if e.mode == Normal || e.mode == Visual || e.mode == VisualLine {
+		e.clampNormal()
+	}
+
+	e.want = runeIndex(e.line(e.cur.Row), e.cur.Col)
+	e.wantEnd = false
+	e.pend = pending{}
 }
 
 // Paste inserts text verbatim at the cursor as a single undo step. It skips

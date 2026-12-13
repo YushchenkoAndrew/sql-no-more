@@ -31,6 +31,9 @@ func (table *ResultsTable) SetElapsed(elapsed time.Duration) {
 		return
 	}
 
+	// The bar at the bottom shows it as well.
+	table.lastElapsed = elapsed
+
 	title := resultsTitle
 	if elapsed > 0 {
 		title += " · " + formatElapsed(elapsed)

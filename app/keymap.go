@@ -159,6 +159,7 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: '}'}, Cmd: cmd.TabLast, Description: "Switch to last tab"},
 			Bind{Key: Key{Char: 'X'}, Cmd: cmd.TabClose, Description: "Close tab"},
 			Bind{Key: Key{Code: tcell.KeyCtrlW}, Cmd: cmd.TabClose, Description: "Close tab (works while typing in the editor)"},
+			Bind{Key: Key{Code: tcell.KeyCtrlG}, Cmd: cmd.DuplicateTab, Description: "Duplicate the editor tab: same query and cursor, in a new tab (works while typing)"},
 			// Pages
 			Bind{Key: Key{Char: '>'}, Cmd: cmd.PageNext, Description: "Switch to next page"},
 			Bind{Key: Key{Char: '<'}, Cmd: cmd.PagePrev, Description: "Switch to previous page"},
