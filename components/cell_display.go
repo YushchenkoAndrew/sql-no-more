@@ -1,6 +1,7 @@
 package components
 
 import (
+	"strings"
 	"unicode/utf8"
 
 	"github.com/rivo/tview"
@@ -66,11 +67,84 @@ func (content *visibleColumnContent) displayCell(cell *tview.TableCell) *tview.T
 // drawn, so the copies never show what a cell was before it was changed.
 func (content *visibleColumnContent) forgetShown() {
 	clear(content.shown)
+	clear(content.cut)
+}
+
+// cutLeft is the text without its first cut characters of width. A wide
+// character that is cut in half leaves a space for the half that is shown.
+// The text is escaped for tview, so it is unescaped to be cut and escaped
+// again.
+func cutLeft(text string, cut int) string {
+	if cut <= 0 {
+		return text
+	}
+
+	plain := unescapeText(text)
+	skipped := 0
+
+	for i, r := range plain {
+		if skipped >= cut {
+			return escapeText(plain[i:])
+		}
+
+		width := 1
+		if r >= 0x80 || r < 0x20 {
+			width = tview.TaggedStringWidth(string(r))
+		}
+
+		skipped += width
+
+		if skipped > cut {
+			rest := plain[i+utf8.RuneLen(r):]
+
+			return escapeText(strings.Repeat(" ", skipped-cut) + rest)
+		}
+	}
+
+	return ""
+}
+
+// cutCell is the cell of the column that is cut off on the left, as it is
+// drawn: the displayed cell without its first characters, and as much less
+// wide. The copy is kept for the frame like the ones of displayCell, and is
+// the one that cellPosition finds.
+func (content *visibleColumnContent) cutCell(cell *tview.TableCell) *tview.TableCell {
+	if cell == nil {
+		return cell
+	}
+
+	if cut, ok := content.cut[cell]; ok {
+		return cut
+	}
+
+	if content.cut == nil {
+		content.cut = map[*tview.TableCell]*tview.TableCell{}
+	}
+
+	cut := *content.displayCell(cell)
+	cut.Text = cutLeft(cut.Text, content.cutChars)
+
+	if cut.MaxWidth > 0 {
+		cut.MaxWidth -= content.cutChars
+
+		if cut.MaxWidth <= 0 {
+			// A width of 0 would mean no limit.
+			cut.Text, cut.MaxWidth = "", 1
+		}
+	}
+
+	content.cut[cell] = &cut
+
+	return &cut
 }
 
 // cellPosition is where the cell was drawn last: x, y and width on the screen.
 func (table *ResultsTable) cellPosition(cell *tview.TableCell) (x, y, width int) {
 	if table.columnView != nil {
+		if cut, ok := table.columnView.cut[cell]; ok {
+			return cut.GetLastPosition()
+		}
+
 		if shown, ok := table.columnView.shown[cell]; ok {
 			return shown.GetLastPosition()
 		}

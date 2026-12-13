@@ -113,6 +113,8 @@ const (
 	PreviewData
 	ShowCreateTable
 	ZoomPane
+	ScrollLeft
+	ScrollRight
 )
 
 func (c Command) String() string {
@@ -303,6 +305,10 @@ func (c Command) String() string {
 		return "ShowCreateTable"
 	case ZoomPane:
 		return "ZoomPane"
+	case ScrollLeft:
+		return "ScrollLeft"
+	case ScrollRight:
+		return "ScrollRight"
 	}
 
 	return "Unknown"

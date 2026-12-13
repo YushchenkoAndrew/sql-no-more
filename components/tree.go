@@ -49,6 +49,12 @@ type Tree struct {
 	loadCancel          context.CancelFunc
 	queueUpdateDraw     func(func())
 	pendingTop          bool
+	// The sideways scroll (see tree_scroll.go).
+	surface      treeSurface
+	scrollX      int
+	contentWidth int
+	paddingTop   int
+	view         [4]int
 }
 
 // visibleTreeNodes lists the nodes that can be seen and chosen in the tree, from
@@ -221,6 +227,7 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 	}
 
 	tree.SetTopLevel(1)
+	tree.SetDrawFunc(tree.shiftView)
 	tree.SetGraphicsColor(treeGraphicsColor(false))
 	// tree.SetBorder(true)
 	tree.SetTitle("Databases")
@@ -326,6 +333,10 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 			if nodes := visibleTreeNodes(tree.GetRoot()); len(nodes) > 0 {
 				tree.SetCurrentNode(nodes[0])
 			}
+		case commands.ScrollLeft:
+			tree.scrollSidewaysChars(-treeScrollStep)
+		case commands.ScrollRight:
+			tree.scrollSidewaysChars(treeScrollStep)
 		case commands.PageNext:
 			tree.Move(5)
 		case commands.PagePrev:
@@ -403,7 +414,7 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 				} else {
 					tree.FoundNodeCountInput.SetText("[0/0]")
 				}
-				tree.SetBorderPadding(1, 0, 0, 0)
+				tree.setPaddingTop(1)
 			}
 
 		case tcell.KeyEscape:
@@ -1477,7 +1488,7 @@ func (tree *Tree) refreshNodes(dbName string) {
 func (tree *Tree) ClearSearch() {
 	tree.search("")
 	tree.FoundNodeCountInput.SetText("")
-	tree.SetBorderPadding(0, 0, 0, 0)
+	tree.setPaddingTop(0)
 	tree.Filter.SetText("")
 }
 

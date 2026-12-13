@@ -90,6 +90,8 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'q'}, Cmd: cmd.Quit, Description: "Quit"},
 		},
 		TreeGroup: {
+			Bind{Key: Key{Char: '<'}, Cmd: cmd.ScrollLeft, Description: "Scroll left, to see a long name"},
+			Bind{Key: Key{Char: '>'}, Cmd: cmd.ScrollRight, Description: "Scroll right, to see a long name"},
 			Bind{Key: Key{Char: 'g'}, Cmd: cmd.GotoTop, Description: "Go to top"},
 			Bind{Key: Key{Char: 'G'}, Cmd: cmd.GotoBottom, Description: "Go to bottom"},
 			Bind{Key: Key{Code: tcell.KeyEnter}, Cmd: cmd.Execute, Description: "Open"},

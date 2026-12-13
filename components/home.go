@@ -49,8 +49,10 @@ type Home struct {
 	lastEditor *Tab
 	// zoomed is true while one window fills the screen (Ctrl-Z); zoomedTab is
 	// the editor tab that was split in two for it.
-	zoomed    bool
-	zoomedTab *Tab
+	zoomed bool
+	// zoomedLeft is true when the zoomed window is the tree.
+	zoomedLeft bool
+	zoomedTab  *Tab
 }
 
 func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
@@ -431,6 +433,13 @@ func canReuseTabForFilter(tab, currentTab *Tab, where string) bool {
 }
 
 func (home *Home) focusRightWrapper() {
+	// The tabs are not on the screen while the tree is zoomed: whatever sends
+	// the keyboard to them ends the zoom first, so it is not typed into a
+	// window that cannot be seen.
+	if home.zoomed && home.zoomedLeft {
+		home.unzoom()
+	}
+
 	home.Tree.RemoveHighlight()
 
 	home.RightWrapper.SetBorderColor(app.Styles.ActiveBorderColor)
@@ -481,6 +490,11 @@ func (home *Home) focusTab(tab *Tab) {
 }
 
 func (home *Home) focusLeftWrapper() {
+	// Likewise the tree is not on the screen while a tab is zoomed.
+	if home.zoomed && !home.zoomedLeft {
+		home.unzoom()
+	}
+
 	home.Tree.Highlight()
 
 	home.RightWrapper.SetBorderColor(app.Styles.InverseTextColor)
@@ -896,8 +910,10 @@ func (home *Home) scrollSideways(x, y int, right bool) bool {
 		step = 1
 	}
 
-	if home.leftWrapperVisible && pointInside(home.LeftWrapper, x, y) {
-		return false
+	if home.pointInTree(x, y) {
+		home.Tree.scrollSidewaysChars(step * treeScrollStep)
+
+		return true
 	}
 
 	if table.Editor != nil && pointInside(table.Editor, x, y) {
@@ -944,7 +960,7 @@ func (home *Home) scrollRows(x, y int, down bool) bool {
 		return false
 	}
 
-	if home.leftWrapperVisible && pointInside(home.LeftWrapper, x, y) {
+	if home.pointInTree(x, y) {
 		return false
 	}
 
@@ -968,6 +984,17 @@ func (home *Home) scrollRows(x, y int, down bool) bool {
 	}
 
 	return true
+}
+
+// pointInTree tells whether a point of the screen is over the tree. The tree
+// keeps the place it had while it is out of the layout (the results are
+// zoomed), and that is no longer where it is.
+func (home *Home) pointInTree(x, y int) bool {
+	if !home.leftWrapperVisible || home.zoomed && !home.zoomedLeft {
+		return false
+	}
+
+	return pointInside(home.LeftWrapper, x, y)
 }
 
 // currentResults is the results of the tab that is shown, or nil.

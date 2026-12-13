@@ -226,6 +226,11 @@ func (table *ResultsTable) Draw(screen tcell.Screen) {
 			for _, term := range terms {
 				for _, at := range fuzzyPositions(term, string(text)) {
 					cellX := x + at
+					if column == table.firstColumn {
+						// The first column is drawn without its cut characters.
+						cellX -= table.cutChars
+					}
+
 					if cellX < left || cellX >= left+width {
 						continue
 					}

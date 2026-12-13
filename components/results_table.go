@@ -145,13 +145,15 @@ func (run *csvExportRun) canceled() bool {
 type ResultsTable struct {
 	*tview.Table
 	// The view of the results is shifted by characters (see xscroll.go).
-	scrollX                int
-	lastSelected           int
-	firstColumn            int
-	spans                  []columnSpan
-	view                   visibleRect
-	surface                tableSurface
-	bordered               bool
+	scrollX      int
+	lastSelected int
+	firstColumn  int
+	spans        []columnSpan
+	view         visibleRect
+	surface      tableSurface
+	bordered     bool
+	// cutChars is how many characters of the first column drawn are cut off.
+	cutChars               int
 	state                  *ResultsTableState
 	Page                   *tview.Pages
 	Wrapper                *tview.Flex

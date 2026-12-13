@@ -8,11 +8,16 @@ import (
 )
 
 // The results scroll sideways by characters, not by whole columns. The table of
-// tview moves by columns only, so the view is shifted: the table is drawn as if
-// it began a few characters to the left of where it does, and what falls to
-// the left of the real edge is not shown. scrollX is the distance in
-// characters; the column that is at the left edge and the few characters of
-// it that are cut off follow from it.
+// tview moves by columns only, so the column that is at the left edge is given
+// without the first few characters of its cells (see cutCell), and the table
+// draws it that much narrower. scrollX is the distance in characters; the
+// column that is at the left edge and the few characters of it that are cut off
+// follow from it.
+//
+// The table is not drawn to the left of where it is: tview takes a rectangle
+// that begins left of the screen as not set, and then it ignores the shift.
+// That is what happened when the results were at the left edge (the tree
+// closed, or the results zoomed).
 
 // columnSpan is where a column is, in characters from the left of the first
 // column. The width does not count the 1 character gap that follows it.
@@ -336,14 +341,19 @@ func (table *ResultsTable) GetInnerRect() (int, int, int, int) {
 	return table.Table.GetInnerRect()
 }
 
-// shiftView is the draw function of the table: the table is told that its
-// inner rectangle starts cut characters to the left of the visible one.
+// shiftView is the draw function of the table: it works out what the view
+// shows and gives the first column its cut (see cutCell).
 func (table *ResultsTable) shiftView(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
 	if table.bordered {
 		x, y, width, height = x+1, y+1, width-2, height-2
 	}
 
 	width, height = max(width, 0), max(height, 0)
+
+	// The columns are measured whole, not cut.
+	if table.columnView != nil {
+		table.columnView.cutChars = 0
+	}
 
 	rowOffset, _ := table.Table.GetOffset()
 	spans := table.columnSpans(table.spans, rowOffset, height)
@@ -359,14 +369,19 @@ func (table *ResultsTable) shiftView(_ tcell.Screen, x, y, width, height int) (i
 	scrollX, first, cut := resolveScroll(spans, table.scrollX, width)
 	table.scrollX = scrollX
 	table.firstColumn = first
+	table.cutChars = cut
 	table.spans = spans
+
+	if table.columnView != nil {
+		table.columnView.cutColumn, table.columnView.cutChars = first, cut
+	}
 
 	table.Table.SetOffset(rowOffset, first)
 
 	table.view = visibleRect{x: x, y: y, width: width, height: height, valid: true}
 	table.surface.begin(x, y, width, height)
 
-	return x - cut, y, width + cut, height
+	return x, y, width, height
 }
 
 // settleScroll runs after the table is drawn. When the table moved to another

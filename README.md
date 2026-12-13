@@ -35,7 +35,7 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **fzf-like search** (`/`) in results: narrows the rows as you type and lights the matches. In the tree it does the same: only the matches and the nodes above them stay. `Enter` shows the whole tree again with the cursor on the match, and `n` / `N` go to the other matches (`TreeFilter = false` only jumps from match to match, without hiding anything).
 - **How long it took.** The title of the results shows the time of the query at its right (`[^j] Results · 83 ms`, `· 2.35 s`) for queries run in the editor.
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
-- **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results.
+- **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results, or a long name in the tree.
 
 ## Install
 
@@ -136,6 +136,7 @@ sql-no-more --config ./my.toml   # another config file
 | `j` `k` · `gg` `G` | down · up · first · last node |
 | `l` `h` | open · close a node |
 | `/` · `c` `e` | filter · collapse · expand all |
+| `<` `>` | scroll the tree left · right, to read a long name (a sideways swipe or `Ctrl` / `Shift` + wheel over the tree does the same) |
 | `Ctrl-/` or `D` | open an editor tab with the `CREATE TABLE` of the selected table: all columns, constraints and indexes (PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse). In the tree `Ctrl-/` does this instead of opening the query history |
 
 **Results**

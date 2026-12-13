@@ -18,16 +18,26 @@ type visibleColumnContent struct {
 	columns []int
 	// shown holds the copies of the long cells that are drawn (see displayCell).
 	shown map[*tview.TableCell]*tview.TableCell
+	// cutColumn is the first column that is drawn when it is cut off on the
+	// left, by cutChars characters; cut holds the copies of its cells (see
+	// cutCell). cutChars is 0 when no column is cut.
+	cutColumn, cutChars int
+	cut                 map[*tview.TableCell]*tview.TableCell
 }
 
 func (content *visibleColumnContent) GetCell(row, column int) *tview.TableCell {
 	if row < 0 || row >= content.GetRowCount() || column < 0 || column >= content.GetColumnCount() {
 		return nil
 	}
+	cut := content.cutChars > 0 && column == content.cutColumn
 	if content.columns != nil {
 		column = content.columns[column]
 	}
-	return content.displayCell(content.cells.GetCell(row, column))
+	cell := content.cells.GetCell(row, column)
+	if cut {
+		return content.cutCell(cell)
+	}
+	return content.displayCell(cell)
 }
 
 func (content *visibleColumnContent) GetRowCount() int {

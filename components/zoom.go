@@ -83,6 +83,7 @@ func (home *Home) toggleZoom() {
 
 	focus := app.App.GetFocus()
 	home.zoomed = true
+	home.zoomedLeft = home.FocusedWrapper == focusedWrapperLeft
 
 	home.MainContent.Clear()
 

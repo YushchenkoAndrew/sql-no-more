@@ -86,3 +86,24 @@ func TestDisplayCellFollowsTheCellAfterAFrame(t *testing.T) {
 		t.Fatal("the copy shows the text from before the change")
 	}
 }
+
+func TestCutLeft(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		cut  int
+		want string
+	}{
+		{"abcdef", 0, "abcdef"},
+		{"abcdef", 2, "cdef"},
+		{"abcdef", 6, ""},
+		{"abcdef", 9, ""},
+		{"日本語", 2, "本語"},
+		{"日本語", 1, " 本語"},
+		{"a[red[]b", 1, "[red[]b"},
+		{"a[red[]bcd", 4, "d]bcd"},
+	} {
+		if got := cutLeft(tt.text, tt.cut); got != tt.want {
+			t.Errorf("cutLeft(%q, %d) = %q, want %q", tt.text, tt.cut, got, tt.want)
+		}
+	}
+}

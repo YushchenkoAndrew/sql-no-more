@@ -10,9 +10,15 @@ type cellScreen interface {
 
 // Draw draws the tree and then tidies the lines of its branches.
 func (tree *Tree) Draw(screen tcell.Screen) {
-	tree.TreeView.Draw(screen)
+	tree.surface.Screen = screen
+	tree.surface.active = false
 
-	x, y, width, height := tree.GetInnerRect()
+	tree.TreeView.Draw(&tree.surface)
+
+	tree.surface.active = false
+	tree.contentWidth = tree.surface.extent
+
+	x, y, width, height := tree.view[0], tree.view[1], tree.view[2], tree.view[3]
 	tidyTreeLines(screen, x, y, width, height)
 }
 
