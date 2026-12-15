@@ -148,13 +148,14 @@ type ResultsTable struct {
 	scrollX      int
 	lastSelected int
 	firstColumn  int
-	lastElapsed  time.Duration
 	spans        []columnSpan
 	view         visibleRect
 	surface      tableSurface
 	bordered     bool
 	// cutChars is how many characters of the first column drawn are cut off.
 	cutChars int
+	// lastElapsed is how long the last query of the editor took (see elapsed.go).
+	lastElapsed time.Duration
 	// sizer holds the widths of the columns of the rows that are shown (see
 	// column_sizing.go). sizerStale says that the next rows are a new result,
 	// whose widths are worked out again; sizerKeep, that the rows that are set

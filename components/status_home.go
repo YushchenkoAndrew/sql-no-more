@@ -2,10 +2,6 @@ package components
 
 import (
 	"strings"
-
-	"github.com/rivo/tview"
-
-	"github.com/jorgerojas26/lazysql/app"
 )
 
 // statusRight builds the right side of the bar for the screen as it is now. It
@@ -52,7 +48,10 @@ func (home *Home) statusContext() string {
 	}
 
 	// The cursor of the results is shown only while the results have the focus.
-	if home.FocusedWrapper == focusedWrapperRight && app.App.GetFocus() == tview.Primitive(table) {
+	// This runs inside a draw, where tview holds the lock of the application, so
+	// it must not ask the application for the focus (GetFocus takes that same
+	// lock and would wait for itself for ever): the table knows by itself.
+	if home.FocusedWrapper == focusedWrapperRight && table.HasFocus() {
 		row, column := table.GetSelection()
 		if text := positionText(row, table.GetRowCount()-1, column, table.GetColumnCount()); text != "" {
 			parts = append(parts, text)
