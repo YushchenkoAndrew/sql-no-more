@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -401,6 +402,7 @@ func (db *SQLite) GetRecords(ctx context.Context, _, table, where, sort string, 
 		return PageResult{Query: queryString}, err
 	}
 
+	columnInfo := resultColumns(paginatedRows, columns)
 	paginatedResults := [][]string{columns}
 
 	// The values are scanned into the same places for every row; each row
@@ -422,12 +424,12 @@ func (db *SQLite) GetRecords(ctx context.Context, _, table, where, sort string, 
 		for _, col := range nullStringSlice {
 			if col.Valid {
 				if col.String == "" {
-					row = append(row, "EMPTY&")
+					row = append(row, cellmark.Empty)
 				} else {
-					row = append(row, col.String)
+					row = append(row, cellmark.Text(col.String))
 				}
 			} else {
-				row = append(row, "NULL&")
+				row = append(row, cellmark.Null)
 			}
 		}
 
@@ -444,7 +446,10 @@ func (db *SQLite) GetRecords(ctx context.Context, _, table, where, sort string, 
 	// Replace the limit and offset with actual values in the query string.
 	queryString = strings.Replace(queryString, "?, ?", fmt.Sprintf("%d, %d", offset, fetchLimit), 1)
 
-	return newPageResult(paginatedResults, queryString, pageSize), nil
+	page := newPageResult(paginatedResults, queryString, pageSize)
+	page.Columns = columnInfo
+
+	return page, nil
 }
 
 // SQLite does not maintain a portable, cheap row-count statistic. Returning
@@ -473,8 +478,14 @@ func (db *SQLite) GetExactRowCount(ctx context.Context, _, table, where string) 
 
 // StreamQuery incrementally emits interactive SQL results and honors context
 // cancellation through database/sql.
-func (db *SQLite) StreamQuery(ctx context.Context, _, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
-	return streamQuery(ctx, db.Connection, query, maxRows, onBatch)
+func (db *SQLite) StreamQuery(ctx context.Context, database, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return db.StreamBoundQuery(ctx, database, query, nil, maxRows, onBatch)
+}
+
+// StreamBoundQuery is StreamQuery for a query that has placeholders (?) with
+// the arguments for them.
+func (db *SQLite) StreamBoundQuery(ctx context.Context, _, query string, args []any, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return streamBoundQueryWithScanner(ctx, db.Connection, query, args, maxRows, onBatch, newQueryRowScanner())
 }
 
 func (db *SQLite) ExecuteQuery(ctx context.Context, _, query string) ([][]string, int, error) {
@@ -577,9 +588,15 @@ func (db *SQLite) DeleteRecord(ctx context.Context, _, table, primaryKeyColumnNa
 	return err
 }
 
-func (db *SQLite) ExecuteDMLStatement(ctx context.Context, _, query string) (result string, err error) {
+func (db *SQLite) ExecuteDMLStatement(ctx context.Context, database, query string) (result string, err error) {
+	return db.ExecuteBoundDMLStatement(ctx, database, query, nil)
+}
+
+// ExecuteBoundDMLStatement runs a statement that has placeholders (?) with the
+// arguments for them.
+func (db *SQLite) ExecuteBoundDMLStatement(ctx context.Context, _, query string, args []any) (result string, err error) {
 	ctx = contextOrBackground(ctx)
-	res, err := db.Connection.ExecContext(ctx, query)
+	res, err := db.Connection.ExecContext(ctx, query, args...)
 	if err != nil {
 		return "", err
 	}

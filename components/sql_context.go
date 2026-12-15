@@ -2,6 +2,8 @@ package components
 
 import (
 	"strings"
+
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 )
 
 // ---------------------------------------------------------------------------
@@ -39,7 +41,12 @@ type tableRef struct {
 // The old string-search-based helpers were replaced by this because they
 // could not distinguish outer FROM from inner FROM inside a subquery.
 func scanSQLContext(text string) *SQLContext {
-	tokens := tokenize(text)
+	return scanSQLContextIn(sqlstmt.Generic, text)
+}
+
+// scanSQLContextIn is scanSQLContext for text of a known dialect.
+func scanSQLContextIn(dialect sqlstmt.Dialect, text string) *SQLContext {
+	tokens := tokenizeIn(dialect, text)
 	ctx := &SQLContext{
 		Aliases: make(map[string]string),
 		CTEs:    make(map[string]bool),
@@ -103,7 +110,12 @@ func scanSQLContext(text string) *SQLContext {
 // cursorDepth returns the subquery nesting depth at cursorPos by walking
 // tokens and counting ( / ) up to that byte offset.
 func cursorDepth(text string, cursorPos int) int {
-	tokens := tokenize(text)
+	return cursorDepthIn(sqlstmt.Generic, text, cursorPos)
+}
+
+// cursorDepthIn is cursorDepth for text of a known dialect.
+func cursorDepthIn(dialect sqlstmt.Dialect, text string, cursorPos int) int {
+	tokens := tokenizeIn(dialect, text)
 	depth := 0
 	for _, t := range tokens {
 		if t.Start >= cursorPos {

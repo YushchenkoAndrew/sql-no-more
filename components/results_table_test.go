@@ -3,6 +3,7 @@ package components
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/jorgerojas26/lazysql/app"
 	"github.com/jorgerojas26/lazysql/commands"
 	"github.com/jorgerojas26/lazysql/drivers"
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -278,7 +280,7 @@ func TestTrimRecordsToPage(t *testing.T) {
 	}
 }
 
-func TestRebuildForeignKeyJumpMetadataPostgresSkipsComposite(t *testing.T) {
+func TestRebuildForeignKeyJumpMetadataPostgresKeepsComposite(t *testing.T) {
 	changes := []models.DBDMLChange{}
 
 	db := &drivers.Postgres{}
@@ -316,8 +318,22 @@ func TestRebuildForeignKeyJumpMetadataPostgresSkipsComposite(t *testing.T) {
 		t.Fatalf("expected referenced column id, got %q", target.ReferencedColumn)
 	}
 
-	if table.isForeignKeyColumn("country_code") {
-		t.Fatal("expected composite FK column country_code to be excluded from jump metadata")
+	// A key of several columns is followed by all of them, from any of them.
+	want := []foreignKeyColumnPair{{Column: "country_code", ReferencedColumn: "country_code"}, {Column: "city_code", ReferencedColumn: "city_code"}}
+
+	for _, column := range []string{"country_code", "city_code"} {
+		if !table.isForeignKeyColumn(column) {
+			t.Fatalf("expected composite FK column %s in the jump metadata", column)
+		}
+
+		composite, _ := table.getForeignKeyJumpTarget(column)
+		if composite.ReferencedTable != "public.locations" || !reflect.DeepEqual(composite.Composite, want) {
+			t.Fatalf("composite target of %s = %+v, want table public.locations with %+v", column, composite, want)
+		}
+	}
+
+	if len(target.Composite) != 0 {
+		t.Fatalf("a key of one column has no composite pairs, got %+v", target.Composite)
 	}
 }
 
@@ -437,12 +453,22 @@ func TestShouldShowForeignKeyMarker(t *testing.T) {
 
 	table.SetCell(1, 0, tview.NewTableCell("7"))
 
-	if !table.shouldShowForeignKeyMarker(1, 0, "7") {
+	if !table.shouldShowForeignKeyMarker(1, 0) {
 		t.Fatal("expected FK marker for navigable FK value")
 	}
 
-	if table.shouldShowForeignKeyMarker(1, 0, "NULL") {
+	// NULL is known by its marker.
+	table.SetCell(1, 0, tview.NewTableCell("NULL").SetReference(cellmark.Null))
+
+	if table.shouldShowForeignKeyMarker(1, 0) {
 		t.Fatal("expected no FK marker for NULL FK value")
+	}
+
+	// The text NULL is a value.
+	table.SetCell(1, 0, tview.NewTableCell("NULL"))
+
+	if !table.shouldShowForeignKeyMarker(1, 0) {
+		t.Fatal("expected an FK marker for the text NULL")
 	}
 }
 
@@ -541,6 +567,7 @@ func TestFetchRecordsRendersBeforeMetadata(t *testing.T) {
 	if err := screen.Init(); err != nil {
 		t.Fatalf("init simulation screen: %v", err)
 	}
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	driver := &recordsFirstPaintMock{}
@@ -589,6 +616,7 @@ func TestFetchRecordsRendersBeforeSlowForeignKeys(t *testing.T) {
 	if err := screen.Init(); err != nil {
 		t.Fatalf("init simulation screen: %v", err)
 	}
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	driver := &slowForeignKeyFirstPaintMock{started: make(chan struct{})}
@@ -673,6 +701,7 @@ func TestStaleRecordsLoadCannotOverwriteNewerPage(t *testing.T) {
 	if err := screen.Init(); err != nil {
 		t.Fatalf("init simulation screen: %v", err)
 	}
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	driver := newStaleRecordsLoadMock()
@@ -793,6 +822,7 @@ func runEditorQuery(t *testing.T, readOnly bool, query string) []string {
 	if err := screen.Init(); err != nil {
 		t.Fatalf("init simulation screen: %v", err)
 	}
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	driver := &readOnlyRoutingMock{}

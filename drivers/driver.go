@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jorgerojas26/lazysql/internal/coltype"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -12,6 +13,11 @@ type PageResult struct {
 	Rows        [][]string
 	Query       string
 	HasNextPage bool
+	// Columns says what the columns of Rows are: their types and whether they
+	// can be NULL, as far as the driver knows. It is nil when the driver does
+	// not say, and then the readers look at the values. When it is set it has
+	// one column for each column of the header, in the same order.
+	Columns []coltype.Column
 }
 
 // BulkTableColumnLoader is an optional driver capability for loading column

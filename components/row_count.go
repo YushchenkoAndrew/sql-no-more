@@ -23,10 +23,17 @@ func (table *ResultsTable) RefreshRecords() {
 }
 
 // RefreshActiveSurface applies R to the surface currently selected in the
-// results menu. Records refreshes the page/count state; each metadata tab
+// results menu. When the schema of the table is known to be out of date (see
+// schema_drift.go) R on the records reads the schema again as well. Records refreshes the page/count state; each metadata tab
 // invalidates and reloads only its own cache entry.
 func (table *ResultsTable) RefreshActiveSurface() {
 	if table.Menu == nil || table.Menu.GetSelectedOption() == 1 {
+		// A table that is known to have changed is read again whole.
+		if table.SchemaChanged() != "" {
+			table.RefreshSchema()
+			return
+		}
+
 		table.RefreshRecords()
 		return
 	}

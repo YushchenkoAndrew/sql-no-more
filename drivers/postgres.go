@@ -13,6 +13,7 @@ import (
 	"github.com/xo/dburl"
 
 	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -502,6 +503,7 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		return PageResult{Query: queryString}, columnsError
 	}
 
+	columnInfo := resultColumns(paginatedRows, columns)
 	records := [][]string{columns}
 	// The values are scanned into the same places for every row; each row
 	// takes its strings out of them.
@@ -520,12 +522,12 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 		for _, col := range nullStringSlice {
 			if col.Valid {
 				if col.String == "" {
-					row = append(row, "EMPTY&")
+					row = append(row, cellmark.Empty)
 				} else {
-					row = append(row, col.String)
+					row = append(row, cellmark.Text(col.String))
 				}
 			} else {
-				row = append(row, "NULL&")
+				row = append(row, cellmark.Null)
 			}
 		}
 
@@ -544,7 +546,10 @@ func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort
 	queryString = strings.Replace(queryString, "$1", strconv.Itoa(fetchLimit), 1)
 	queryString = strings.Replace(queryString, "$2", strconv.Itoa(offset), 1)
 
-	return newPageResult(records, queryString, pageSize), nil
+	page := newPageResult(records, queryString, pageSize)
+	page.Columns = columnInfo
+
+	return page, nil
 }
 
 func (db *Postgres) GetEstimatedRowCount(ctx context.Context, database, table string) (*int64, error) {
@@ -703,6 +708,12 @@ func (db *Postgres) DeleteRecord(ctx context.Context, database, table, primaryKe
 }
 
 func (db *Postgres) ExecuteDMLStatement(ctx context.Context, database, query string) (result string, err error) {
+	return db.ExecuteBoundDMLStatement(ctx, database, query, nil)
+}
+
+// ExecuteBoundDMLStatement runs a statement that has placeholders ($1, $2, ...)
+// with the arguments for them.
+func (db *Postgres) ExecuteBoundDMLStatement(ctx context.Context, database, query string, args []any) (result string, err error) {
 	if database == "" {
 		database = db.CurrentDatabase
 	}
@@ -715,7 +726,7 @@ func (db *Postgres) ExecuteDMLStatement(ctx context.Context, database, query str
 	}
 
 	ctx = contextOrBackground(ctx)
-	res, err := conn.ExecContext(ctx, query)
+	res, err := conn.ExecContext(ctx, query, args...)
 	if err != nil {
 		return result, err
 	}
@@ -729,6 +740,12 @@ func (db *Postgres) ExecuteDMLStatement(ctx context.Context, database, query str
 // StreamQuery incrementally emits interactive SQL results and honors context
 // cancellation through database/sql.
 func (db *Postgres) StreamQuery(ctx context.Context, database, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return db.StreamBoundQuery(ctx, database, query, nil, maxRows, onBatch)
+}
+
+// StreamBoundQuery is StreamQuery for a query that has placeholders ($1, $2,
+// ...) with the arguments for them.
+func (db *Postgres) StreamBoundQuery(ctx context.Context, database, query string, args []any, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
 	if database == "" {
 		database = db.CurrentDatabase
 	}
@@ -740,7 +757,34 @@ func (db *Postgres) StreamQuery(ctx context.Context, database, query string, max
 		defer conn.Close()
 	}
 
-	return streamQuery(ctx, conn, query, maxRows, onBatch)
+	return streamBoundQueryWithScanner(ctx, conn, query, args, maxRows, onBatch, newQueryRowScanner())
+}
+
+// BeginTransaction opens a transaction on a connection of its own, in the
+// database (see Transaction).
+func (db *Postgres) BeginTransaction(ctx context.Context, database string) (*Transaction, error) {
+	if database == "" {
+		database = db.CurrentDatabase
+	}
+
+	conn, needsClose, err := db.connectionFor(ctx, database)
+	if err != nil {
+		return nil, err
+	}
+
+	release := func() {
+		if needsClose {
+			_ = conn.Close()
+		}
+	}
+
+	return beginTransaction(ctx, conn, release, db.TransactionCaps())
+}
+
+// TransactionCaps: PostgreSQL fails a transaction at the first error, and its
+// schema changes are part of the transaction.
+func (db *Postgres) TransactionCaps() TransactionCaps {
+	return TransactionCaps{AbortsOnError: true}
 }
 
 func (db *Postgres) ExecuteQuery(ctx context.Context, database, query string) ([][]string, int, error) {

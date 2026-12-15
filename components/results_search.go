@@ -8,6 +8,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/app"
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 )
 
 // searchDelay is how long a pause in typing has to be before the rows are
@@ -219,6 +220,11 @@ func (table *ResultsTable) Draw(screen tcell.Screen) {
 
 			x, y, _ := table.cellPosition(cell)
 			if y < top || y >= top+height {
+				continue
+			}
+
+			// The mark of an empty string is not text, and nothing in it matched.
+			if cell.GetReference() == cellmark.Empty {
 				continue
 			}
 

@@ -102,13 +102,40 @@ func fuzzyPositions(term, text string) []int {
 	return best
 }
 
-// fuzzyRowMatches reports whether every term is found in some cell of the row.
-func fuzzyRowMatches(row []string, terms []string) bool {
-	for _, term := range terms {
+// fuzzyMatcher asks whether a term is in a text, which is fuzzyPositions without
+// the positions: the terms are read once and the text is read into a buffer
+// that is used again, so that asking it of every cell of a big result does not
+// allocate for each of them.
+type fuzzyMatcher struct {
+	needles    [][]rune
+	ignoreCase []bool
+	haystack   []rune
+}
+
+func newFuzzyMatcher(terms []string) *fuzzyMatcher {
+	matcher := &fuzzyMatcher{
+		needles:    make([][]rune, len(terms)),
+		ignoreCase: make([]bool, len(terms)),
+		haystack:   make([]rune, 0, fuzzyMaxText),
+	}
+
+	for i, term := range terms {
+		matcher.needles[i] = []rune(term)
+		matcher.ignoreCase[i] = strings.ToLower(term) == term
+	}
+
+	return matcher
+}
+
+// rowMatches reports whether every term is found in some cell of the row.
+func (m *fuzzyMatcher) rowMatches(row []string) bool {
+	for term := range m.needles {
 		found := false
+
 		for _, cell := range row {
-			if fuzzyPositions(term, cell) != nil {
+			if m.matches(term, cell) {
 				found = true
+
 				break
 			}
 		}
@@ -121,6 +148,80 @@ func fuzzyRowMatches(row []string, terms []string) bool {
 	return true
 }
 
+// matches is whether fuzzyPositions would find the term of the number in the
+// text: the same rules, in the same order, for a yes or a no.
+func (m *fuzzyMatcher) matches(term int, text string) bool {
+	needle := m.needles[term]
+
+	m.haystack = m.haystack[:0]
+	for _, r := range text {
+		if len(m.haystack) >= fuzzyMaxText {
+			break
+		}
+
+		m.haystack = append(m.haystack, r)
+	}
+
+	haystack := m.haystack
+	if len(needle) == 0 || len(haystack) < len(needle) {
+		return false
+	}
+
+	ignoreCase := m.ignoreCase[term]
+	same := func(a, b rune) bool {
+		if ignoreCase {
+			return unicode.ToLower(a) == unicode.ToLower(b)
+		}
+
+		return a == b
+	}
+
+	// A run of the exact characters.
+	for start := 0; start+len(needle) <= len(haystack); start++ {
+		found := true
+
+		for i, r := range needle {
+			if !same(haystack[start+i], r) {
+				found = false
+
+				break
+			}
+		}
+
+		if found {
+			return true
+		}
+	}
+
+	// Characters that are spread, inside the window of the same size.
+	maxSpan := 2*len(needle) + 2
+
+	for start := range haystack {
+		if !same(haystack[start], needle[0]) {
+			continue
+		}
+
+		matched := 1
+		at := start + 1
+
+		for ; at < len(haystack) && at-start < maxSpan && matched < len(needle); at++ {
+			if same(haystack[at], needle[matched]) {
+				matched++
+			}
+		}
+
+		if matched == len(needle) {
+			return true
+		}
+
+		if at >= len(haystack) {
+			break
+		}
+	}
+
+	return false
+}
+
 // fuzzyFilterRecords keeps the header and the rows that match the query. An
 // empty query keeps everything.
 func fuzzyFilterRecords(records [][]string, query string) [][]string {
@@ -131,8 +232,9 @@ func fuzzyFilterRecords(records [][]string, query string) [][]string {
 
 	filtered := make([][]string, 0, len(records))
 	filtered = append(filtered, records[0])
+	matcher := newFuzzyMatcher(terms)
 	for _, row := range records[1:] {
-		if fuzzyRowMatches(row, terms) {
+		if matcher.rowMatches(row) {
 			filtered = append(filtered, row)
 		}
 	}

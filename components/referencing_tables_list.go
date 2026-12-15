@@ -11,82 +11,8 @@ import (
 	"github.com/jorgerojas26/lazysql/drivers"
 )
 
-// referencingTableEntry describes a single foreign key pointing at the table
-// that is currently open, i.e. the reverse direction of a foreign key jump.
-type referencingTableEntry struct {
-	Schema           string
-	Table            string
-	Column           string
-	ReferencedColumn string
-}
-
-// QualifiedTable returns the table name in the shape the driver expects when
-// opening a new tab for it.
-func (entry referencingTableEntry) QualifiedTable(useSchemas bool) string {
-	if useSchemas && entry.Schema != "" {
-		return fmt.Sprintf("%s.%s", entry.Schema, entry.Table)
-	}
-
-	return entry.Table
-}
-
 func useQualifiedReferencingTables(driverUsesSchemas bool, provider string) bool {
 	return driverUsesSchemas || provider == drivers.DriverMSSQL
-}
-
-// buildReferencingEntries converts driver rows (a header row followed by rows
-// shaped as constraint_name, table_schema, table_name, column_name,
-// referenced_column_name) into entries.
-//
-// Composite foreign keys are skipped: a single cell value cannot filter a multi
-// column relationship, which is the same rule handleForeignKeyEnter applies in
-// the forward direction.
-func buildReferencingEntries(rows [][]string) []referencingTableEntry {
-	if len(rows) <= 1 {
-		return nil
-	}
-
-	constraintKey := func(row []string) string {
-		return strings.Join([]string{row[1], row[2], row[0]}, "\x00")
-	}
-
-	constraintColumnCounts := map[string]int{}
-
-	for _, row := range rows[1:] {
-		if len(row) < 5 {
-			continue
-		}
-		constraintColumnCounts[constraintKey(row)]++
-	}
-
-	entries := make([]referencingTableEntry, 0, len(rows)-1)
-
-	for _, row := range rows[1:] {
-		if len(row) < 5 {
-			continue
-		}
-
-		if constraintColumnCounts[constraintKey(row)] != 1 {
-			continue
-		}
-
-		if row[2] == "" || row[3] == "" || row[4] == "" {
-			continue
-		}
-
-		entries = append(entries, referencingTableEntry{
-			Schema:           row[1],
-			Table:            row[2],
-			Column:           row[3],
-			ReferencedColumn: row[4],
-		})
-	}
-
-	if len(entries) == 0 {
-		return nil
-	}
-
-	return entries
 }
 
 // ReferencingTablesList lets the user pick which referencing table to open.
@@ -218,11 +144,7 @@ func (rtl *ReferencingTablesList) fillTable(filter string) {
 
 	query := strings.ToLower(strings.TrimSpace(filter))
 	for index, entry := range rtl.entries {
-		searchable := strings.ToLower(strings.Join([]string{
-			entry.QualifiedTable(rtl.useSchemas),
-			entry.Column,
-			entry.ReferencedColumn,
-		}, " "))
+		searchable := strings.ToLower(entry.QualifiedTable(rtl.useSchemas) + " " + entry.columnsLabel())
 		if query != "" && !strings.Contains(searchable, query) {
 			continue
 		}
@@ -232,7 +154,7 @@ func (rtl *ReferencingTablesList) fillTable(filter string) {
 		rtl.Table.SetCell(row, 0, tview.NewTableCell(entry.QualifiedTable(rtl.useSchemas)).
 			SetTextColor(app.Styles.PrimaryTextColor).
 			SetExpansion(1))
-		rtl.Table.SetCell(row, 1, tview.NewTableCell(fmt.Sprintf("%s  →  %s", entry.Column, entry.ReferencedColumn)).
+		rtl.Table.SetCell(row, 1, tview.NewTableCell(entry.columnsLabel()).
 			SetTextColor(app.Styles.TertiaryTextColor).
 			SetExpansion(1))
 	}

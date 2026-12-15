@@ -55,6 +55,20 @@ type Editor struct {
 	// the line without typing.
 	autoIndented int
 
+	macro macroState
+
+	// The command line, what its commands have to say, the lines that were
+	// selected last in Visual mode ('< and '>), the last pattern, and how many
+	// calls of Handle are running (a macro calls it for each of its keys).
+	cl    commandLine
+	out   output
+	marks struct {
+		set      bool
+		from, to int
+	}
+	search string
+	calls  int
+
 	rev int
 
 	indent   string
@@ -135,6 +149,14 @@ func (e *Editor) Revision() int {
 
 // Pending returns the keys of an unfinished command, e.g. "2d" or "ci".
 func (e *Editor) Pending() string {
+	if pending := e.commandLinePending(); pending != "" {
+		return pending
+	}
+
+	if pending := e.macroPending(); pending != "" {
+		return pending
+	}
+
 	return string(e.pend.display)
 }
 
@@ -266,6 +288,30 @@ func (e *Editor) Paste(text string) {
 
 // Handle processes one key press.
 func (e *Editor) Handle(k Key) Result {
+	e.calls++
+	res := e.handle(k)
+	e.calls--
+
+	if e.calls == 0 {
+		res.Effects, res.Message, res.Error = e.out.take()
+	}
+
+	return res
+}
+
+func (e *Editor) handle(k Key) Result {
+	if !e.cl.active {
+		if res, ok := e.macroKey(k); ok {
+			return res
+		}
+	}
+
+	e.record(k)
+
+	if e.cl.active {
+		return e.commandLineKey(k)
+	}
+
 	revBefore, curBefore, modeBefore := e.rev, e.cur, e.mode
 
 	if !e.replaying {
@@ -298,6 +344,11 @@ func (e *Editor) Handle(k Key) Result {
 		e.cmdValid = false
 		e.skipRecord = false
 		e.grouping = false
+	}
+
+	if e.mode == Visual || e.mode == VisualLine {
+		e.marks.set = true
+		e.marks.from, e.marks.to = min(e.anchor.Row, e.cur.Row), max(e.anchor.Row, e.cur.Row)
 	}
 
 	res.Changed = e.rev != revBefore

@@ -276,6 +276,7 @@ func startRefreshApplication(t *testing.T, table *ResultsTable) func() {
 	if err := screen.Init(); err != nil {
 		t.Fatalf("init simulation screen: %v", err)
 	}
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	root := tview.NewPages()

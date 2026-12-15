@@ -23,7 +23,7 @@ func TestTables(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Tables(tt.query)
+			got := Tables(Generic, tt.query)
 			if len(got) != len(tt.want) {
 				t.Fatalf("Tables(%q) = %v, want %v", tt.query, got, tt.want)
 			}

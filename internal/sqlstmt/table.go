@@ -22,8 +22,8 @@ func isWord(t token, word string) bool {
 }
 
 // tokenize splits a statement into words, quoted identifiers and punctuation.
-// Strings, numbers and comments are left out; they never name a table.
-func tokenize(text string) []token {
+// Strings and comments are left out; they never name a table.
+func tokenize(d Dialect, text string) []token {
 	var tokens []token
 	depth := 0
 
@@ -36,38 +36,20 @@ func tokenize(text string) []token {
 		return fns[len(fns)-1]
 	}
 
-	for i := 0; i < len(text); {
-		c := text[i]
-
-		switch {
-		case c == '\'':
-			i = skipQuoted(text, i, c)
-		case c == '-' && i+1 < len(text) && text[i+1] == '-':
-			i = skipLine(text, i)
-		case c == '/' && i+1 < len(text) && text[i+1] == '*':
-			i = skipBlock(text, i)
-		case c == '"' || c == '`' || c == '[':
-			closing := c
-			if c == '[' {
-				closing = ']'
+	for _, t := range Scan(d, text) {
+		switch t.Kind {
+		case Space, LineComment, BlockComment, String, DollarString:
+		case QuotedIdent:
+			inner := text[t.Start+1 : t.End]
+			if t.Flags&Unterminated == 0 {
+				inner = inner[:len(inner)-1]
 			}
-			end := i + 1
-			for end < len(text) && text[end] != closing {
-				end++
-			}
-			tokens = append(tokens, token{kind: tokenQuoted, text: text[i+1 : min(end, len(text))], depth: depth, fn: fn()})
-			i = end + 1
-		case isWordByte(c):
-			end := i
-			for end < len(text) && isWordByte(text[end]) {
-				end++
-			}
-			tokens = append(tokens, token{kind: tokenWord, text: text[i:end], depth: depth, fn: fn()})
-			i = end
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			i++
+			tokens = append(tokens, token{kind: tokenQuoted, text: inner, depth: depth, fn: fn()})
+		case Word, Number, Param:
+			tokens = append(tokens, token{kind: tokenWord, text: text[t.Start:t.End], depth: depth, fn: fn()})
 		default:
-			if c == '(' {
+			word := text[t.Start:t.End]
+			if word == "(" {
 				before := ""
 				if n := len(tokens); n > 0 && tokens[n-1].kind == tokenWord {
 					before = strings.ToLower(tokens[n-1].text)
@@ -75,22 +57,17 @@ func tokenize(text string) []token {
 				fns = append(fns, before)
 				depth++
 			}
-			tokens = append(tokens, token{kind: tokenPunct, text: string(c), depth: depth, fn: fn()})
-			if c == ')' {
+			tokens = append(tokens, token{kind: tokenPunct, text: word, depth: depth, fn: fn()})
+			if word == ")" {
 				depth = max(depth-1, 0)
 				if len(fns) > 0 {
 					fns = fns[:len(fns)-1]
 				}
 			}
-			i++
 		}
 	}
 
 	return tokens
-}
-
-func isWordByte(c byte) bool {
-	return c == '_' || c == '$' || c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // Ref is a table named in a query.
@@ -103,9 +80,9 @@ type Ref struct {
 // order they are written and without repeats. It also finds the tables of
 // sub-queries. Names that are no table (a CTE, a function) are in the list too;
 // the caller finds that out by asking the database.
-func Tables(query string) []Ref {
-	stmt, _ := Text(query, 0)
-	tokens := tokenize(stmt)
+func Tables(d Dialect, query string) []Ref {
+	stmt, _ := Text(d, query, 0)
+	tokens := tokenize(d, stmt)
 
 	if len(tokens) == 0 || !(isWord(tokens[0], "select") || isWord(tokens[0], "with")) {
 		return nil

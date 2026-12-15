@@ -137,8 +137,11 @@ func newEditorPipelineTable(driver drivers.Driver) (*ResultsTable, *SQLEditor, *
 	return table, editor, pages
 }
 
-func startEditorPipeline(t *testing.T, table *ResultsTable, _ *SQLEditor, pages *tview.Pages) chan struct{} {
+func startEditorPipeline(t *testing.T, table *ResultsTable, editor *SQLEditor, pages *tview.Pages) chan struct{} {
 	t.Helper()
+	// A pending key leaves a timer that asks the application for a draw; it
+	// must not fire into the application of the next test.
+	t.Cleanup(editor.stopWhichKey)
 	// tview applications cannot reliably be restarted after Stop; each
 	// pipeline test owns a fresh UI loop while sharing the application config.
 	App.Application = tview.NewApplication()
@@ -146,6 +149,7 @@ func startEditorPipeline(t *testing.T, table *ResultsTable, _ *SQLEditor, pages 
 	if err := screen.Init(); err != nil {
 		t.Fatalf("init simulation screen: %v", err)
 	}
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	go table.subscribeToEditorChanges()
@@ -445,6 +449,20 @@ func TestEditorStreamHistoryRecordsPostDispatchError(t *testing.T) {
 	if len(items) != 1 || items[0].QueryText != query {
 		t.Fatalf("history = %v, want dispatched query %q", items, query)
 	}
+
+	// The outcome is written by the stream's goroutine after the driver has been
+	// called. Leave only when it is there, or the temporary directory is
+	// removed while the file is still being written.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if items, err = history.ReadHistory(path, 0); err == nil && len(items) == 1 && items[0].Status == models.QueryStatusError {
+			return
+		}
+
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	t.Fatalf("the outcome of the failed query was never written: %v", items)
 }
 
 func containsEditorText(value, want string) bool {

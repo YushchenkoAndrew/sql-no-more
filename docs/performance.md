@@ -87,12 +87,80 @@ are not performance thresholds.
 | Export visibility, cap bypass, cancellation, replay safety, and atomicity | `components/csv_export_test.go`, `helpers/csv_test.go` |
 | Context-aware driver cancellation and row caps | `drivers/row_count_test.go`, `drivers/sqlite_test.go`, `drivers/query_stream_test.go` |
 | Pool defaults, overrides, validation, and SQLite 1/1 | `app/config_test.go`, `drivers/pool_test.go` |
+| Allocations, memory kept and growth of the UI workloads; answers that come late | `components/performance_budget_test.go`, `components/stale_data_test.go` (see [UI workloads](#ui-workloads-allocation-and-memory-checks)) |
 | RTT/scenario coverage and machine-readable metrics | `internal/benchmarks/harness_test.go` |
 | Structured operation and first-useful-result logging | `helpers/logger/logger_test.go` plus the operation seams in `components/` |
 | User-facing result/count/cancellation/export/config/keymap contract | README sections [Result and network semantics](../README.md#result-and-network-semantics), [Application settings](../README.md#application-settings), and [Default Keybindings](../README.md#default-keybindings) |
 
 The pull-request workflow runs the regular suite and a named network-performance
 contract step so regressions are visible separately from benchmark observations.
+
+## UI workloads: allocation and memory checks
+
+The network contract above says how many round trips a screen costs. These
+checks say what the UI itself costs once the rows are here: rendering, streaming,
+sorting, filtering, the sidebar, the JSON tree, highlighting and splitting.
+
+Measure them (no database needed; `-benchtime 3x` is enough to see the shape):
+
+```console
+go test ./components -run '^$' -bench Perf -benchmem
+go test ./internal/sqlstmt -run '^$' -bench . -benchmem
+```
+
+Each benchmark reports time, bytes and allocations per run; the ones that build
+a table also report `retained-B`, the memory that stays alive afterwards (the
+growth of the live heap after a collection).
+
+The regression checks (`components/performance_budget_test.go`) do **not** look
+at the clock. They count allocations (`testing.AllocsPerRun`) and the memory that
+stays alive, and they check how both grow with the size of the work: twice the
+rows must cost about twice, not four times. A limit is the measured number with
+room, and says so next to it. With `-race` the runtime allocates more for the same
+work, so under the race detector the limits on absolute counts are skipped and
+the growth checks (ratios) still run. If a change has to raise a limit, the
+change says why.
+
+Baseline when they were written (Go 1.24, one run of `-benchtime 3x`; times
+are indicative only, the counts are what the tests keep):
+
+| Workload | Allocations | Bytes | Kept alive | Time |
+| --- | --- | --- | --- | --- |
+| Build 1,000 rows × 30 columns | 36,108 | 7.8 MB | 7.0 MB (233 B per cell) | 7 ms |
+| Draw one 200×50 frame of it | 37,839 (tcell/tview) | 0.8 MB | | 11 ms |
+| Stream 10,000 rows × 30 in batches of 200 | 360,185 | 79 MB | | 61 ms |
+| Stream 50,000 rows × 10 in batches of 500 | 750,203 | 146 MB | 128 MB (256 B per cell) | 121 ms |
+| Sort 10,000 rows by number / text / decimal | 6 / 5 / 5 | 1.3 MB | | 1–5 ms |
+| Sort 10,000 rows by instant | 120,007 | 4.6 MB | | 10 ms |
+| Filter 50,000 rows × 10 (search) | 8 (was 931,180) | 1.2 MB (was 48 MB) | | 7–75 ms |
+| Sidebar of a row of 120 columns | 2,021 | 0.2 MB | | 0.7 ms |
+| JSON tree of 3,000 objects (about 48,000 nodes) | 765,079 | 41 MB | | 72 ms |
+| Highlight a script of 2,000 statements (440 KB) | 40,639 | 52 MB | | 98 ms |
+| Split the same script | 15,017 | 6.5 MB | | 4 ms |
+
+What the checks keep (all of them are in `components/performance_budget_test.go`):
+
+- Rendering allocates per cell and no more, and a frame does not depend on the
+  rows that are loaded (only on the ones shown).
+- A later batch of a stream costs its own rows: the rows already shown are not
+  built again.
+- A cell of a result keeps a bounded number of bytes alive (320 for a built
+  table, 350 for a streamed one).
+- Sorting by a number, text or decimal does not allocate per row; sorting by an
+  instant does (12 per row, because each layout that does not fit allocates its
+  error): known, and kept from growing.
+- Filtering does not allocate per cell.
+- The sidebar, the JSON tree, highlighting and splitting grow linearly.
+
+Not covered by a limit: the allocations of `tcell` and `tview` when they draw
+(they are not ours), and the clock.
+
+The answers that come late have their own regression tests
+(`components/stale_data_test.go`): the rows that an old query sends after a new
+one is on the screen, a search that was typed over, and the columns of an old
+schema. Together with the tests of pages, metadata and counts in the contract
+table above they are the checks of the Stale Data rule for work on another
+goroutine.
 
 ## Live fixture verification
 

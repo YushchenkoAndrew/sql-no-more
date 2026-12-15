@@ -32,6 +32,16 @@ var helpGroupTitles = map[string]string{
 	app.QueryHistoryGroup: "Query history",
 	app.TabbedMenuGroup:   "Tabs",
 	app.JSONViewerGroup:   "JSON viewer",
+	app.InspectorGroup:    "Inspector",
+	app.PlanGroup:         "Plan",
+	app.ParamsGroup:       "Query values",
+	app.DiffGroup:         "Snapshot comparison",
+	app.TxGroup:           "Transaction",
+	app.ObjectsGroup:      "Object palette",
+	app.GuardGroup:        "Write guard",
+	app.PeekGroup:         "Foreign key peek",
+	app.ProfileGroup:      "Column profile",
+	app.YankGroup:         "After y (copy)",
 }
 
 type KeybindGroup struct {

@@ -42,13 +42,16 @@ type Tree struct {
 	Wrapper             *tview.Flex
 	FoundNodeCountInput *tview.InputField
 	subscribers         []chan models.StateChange
-	Schemas             []string
-	schemaLoader        *schemaLoader
-	loadMu              sync.Mutex
-	loadGeneration      uint64
-	loadCancel          context.CancelFunc
-	queueUpdateDraw     func(func())
-	pendingTop          bool
+	// subscribersMu guards subscribers: each table subscribes from a goroutine of
+	// its own, and several tables are made at once when a session is restored.
+	subscribersMu   sync.Mutex
+	Schemas         []string
+	schemaLoader    *schemaLoader
+	loadMu          sync.Mutex
+	loadGeneration  uint64
+	loadCancel      context.CancelFunc
+	queueUpdateDraw func(func())
+	pendingTop      bool
 	// The sideways scroll (see tree_scroll.go).
 	surface      treeSurface
 	scrollX      int
@@ -373,6 +376,8 @@ func NewTree(dbName string, dbdriver drivers.Driver, schemas []string) *Tree {
 				}
 			}
 		case commands.Search:
+			// Every search starts empty: the words of the last one are not kept.
+			tree.beginSearch()
 			tree.RemoveHighlight()
 			App.SetFocus(tree.Filter)
 			tree.SetIsFiltering(true)
@@ -930,30 +935,28 @@ func parseSearchQuery(lowerSearchText string) (ancestorFilters []string, tableNa
 	return []string{parts[0]}, parts[1]
 }
 
-func (tree *Tree) search(searchText string) {
-	tree.restoreFilter()
+// searchTerms splits a lowercased query into its words (any run of white
+// space separates them) and drops a word that is repeated.
+func searchTerms(lowerSearchText string) []string {
+	fields := strings.Fields(lowerSearchText)
+	terms := make([]string, 0, len(fields))
 
-	rootNode := tree.GetRoot()
-	lowerSearchText := strings.ToLower(strings.TrimSpace(searchText))
-	tree.state.searchFoundNodes = []*tview.TreeNode{}
-	tree.state.currentFocusFoundNode = nil
-
-	if lowerSearchText == "" {
-		rootNode.Walk(func(_, parent *tview.TreeNode) bool {
-			if parent != nil && parent != rootNode && parent.IsExpanded() {
-				parent.SetExpanded(false)
-			}
-			return true
-		})
-		return
+	for _, field := range fields {
+		if !slices.Contains(terms, field) {
+			terms = append(terms, field)
+		}
 	}
 
-	ancestorFilters, tableNameFilter := parseSearchQuery(lowerSearchText)
-	if tableNameFilter == "" {
-		return
-	}
+	return terms
+}
+
+// matchPath finds the nodes for a dotted path: the node's own text must match
+// the last part (fuzzily), and the other parts must be found, in order, in the
+// text of its ancestors.
+func (tree *Tree) matchPath(rootNode *tview.TreeNode, ancestorFilters []string, tableNameFilter string, ranks map[*tview.TreeNode]int) []*tview.TreeNode {
+	found := []*tview.TreeNode{}
 	parentMap := make(map[*tview.TreeNode]*tview.TreeNode)
-	ranks := make(map[*tview.TreeNode]int)
+
 	rootNode.Walk(func(node, parent *tview.TreeNode) bool {
 		parentMap[node] = parent
 		nodeText := strings.ToLower(stripColorTags(node.GetText()))
@@ -977,10 +980,148 @@ func (tree *Tree) search(searchText string) {
 				rank += ancestorScore / (2 * len(ancestorFilters))
 			}
 			ranks[node] = rank
-			tree.state.searchFoundNodes = append(tree.state.searchFoundNodes, node)
+			found = append(found, node)
 		}
 		return true
 	})
+
+	return found
+}
+
+// matchTerms finds the nodes that every term matches (AND), whatever the order
+// of the terms and wherever in the text they are. A term matches a node when
+// it is found in the node's own text (fuzzily, as a single word always was) or
+// as a substring in the text of one of its ancestors (the schema, the database,
+// the section), so "prova ris" finds prova_risk_assessment, and "auth users"
+// finds users under auth. At least one term has to match the node itself, or
+// every child of "auth" would answer to "auth". The text is the name as the
+// tree shows it; the type of an object is not part of it.
+//
+// A node whose own text matches no term costs one fuzzy comparison per term and
+// nothing more: the ancestors are only read for the nodes that can be found.
+func (tree *Tree) matchTerms(rootNode *tview.TreeNode, terms []string, ranks map[*tview.TreeNode]int) []*tview.TreeNode {
+	found := []*tview.TreeNode{}
+	parentMap := make(map[*tview.TreeNode]*tview.TreeNode)
+	lowered := make(map[*tview.TreeNode]string)
+
+	textOf := func(node *tview.TreeNode) string {
+		text, ok := lowered[node]
+		if !ok {
+			text = strings.ToLower(stripColorTags(node.GetText()))
+			lowered[node] = text
+		}
+
+		return text
+	}
+
+	// Reused for every node.
+	onNode := make([]int, len(terms))
+
+	rootNode.Walk(func(node, parent *tview.TreeNode) bool {
+		parentMap[node] = parent
+		nodeText := textOf(node)
+
+		own := 0
+		for i, term := range terms {
+			onNode[i] = fuzzy.RankMatch(term, nodeText)
+			if onNode[i] >= 0 {
+				own++
+			}
+		}
+
+		if own == 0 {
+			return true
+		}
+
+		rank, outside, outsideScore := 0, 0, 0
+
+		for i, term := range terms {
+			if onNode[i] >= 0 {
+				rank += prioritizeResult(term, nodeText, onNode[i])
+				continue
+			}
+
+			// The term is not in the node: it has to be in an ancestor.
+			best := -1
+
+			for ancestor := parent; ancestor != nil && ancestor != rootNode; ancestor = parentMap[ancestor] {
+				ancestorText := textOf(ancestor)
+				if !strings.Contains(ancestorText, term) {
+					continue
+				}
+
+				if score := prioritizeResult(term, ancestorText, 0); best < 0 || score < best {
+					best = score
+				}
+			}
+
+			if best < 0 {
+				return true
+			}
+
+			outside++
+			outsideScore += best
+		}
+
+		if outside > 0 {
+			rank += outsideScore / (2 * outside)
+		}
+
+		ranks[node] = rank
+		found = append(found, node)
+
+		return true
+	})
+
+	return found
+}
+
+func (tree *Tree) search(searchText string) {
+	tree.restoreFilter()
+
+	rootNode := tree.GetRoot()
+	lowerSearchText := strings.ToLower(strings.TrimSpace(searchText))
+	tree.state.searchFoundNodes = []*tview.TreeNode{}
+	tree.state.currentFocusFoundNode = nil
+
+	if lowerSearchText == "" {
+		rootNode.Walk(func(_, parent *tview.TreeNode) bool {
+			if parent != nil && parent != rootNode && parent.IsExpanded() {
+				parent.SetExpanded(false)
+			}
+			return true
+		})
+		return
+	}
+
+	ranks := make(map[*tview.TreeNode]int)
+
+	var ancestorFilters []string
+	var tableNameFilter string
+
+	if strings.Contains(lowerSearchText, ".") {
+		// A dotted path (db.schema.table) names where the object is: the last
+		// part is the object, the others are looked for among its ancestors.
+		ancestorFilters, tableNameFilter = parseSearchQuery(lowerSearchText)
+		if tableNameFilter == "" {
+			return
+		}
+
+		tree.state.searchFoundNodes = tree.matchPath(rootNode, ancestorFilters, tableNameFilter, ranks)
+	} else {
+		// Words separated by spaces: every word has to be found, in any order and
+		// not next to each other (see matchTerms).
+		terms := searchTerms(lowerSearchText)
+		if len(terms) == 0 {
+			return
+		}
+
+		tableNameFilter = terms[len(terms)-1]
+		// More than one word is a qualified search, as "schema table" always was.
+		ancestorFilters = terms[:len(terms)-1]
+
+		tree.state.searchFoundNodes = tree.matchTerms(rootNode, terms, ranks)
+	}
 
 	if len(ancestorFilters) > 0 {
 		hasExactMatch := false
@@ -1020,13 +1161,23 @@ func (tree *Tree) search(searchText string) {
 // Subscribe to changes in the tree state
 func (tree *Tree) Subscribe() chan models.StateChange {
 	subscriber := make(chan models.StateChange)
+
+	tree.subscribersMu.Lock()
 	tree.subscribers = append(tree.subscribers, subscriber)
+	tree.subscribersMu.Unlock()
+
 	return subscriber
 }
 
 // Publish subscribers of changes in the tree state
 func (tree *Tree) Publish(change models.StateChange) {
-	for _, subscriber := range tree.subscribers {
+	// The list is copied, so that a table that subscribes while a change is
+	// being sent does not wait for the send (and the send does not hold the lock).
+	tree.subscribersMu.Lock()
+	subscribers := append([]chan models.StateChange(nil), tree.subscribers...)
+	tree.subscribersMu.Unlock()
+
+	for _, subscriber := range subscribers {
 		subscriber <- change
 	}
 }
@@ -1483,6 +1634,26 @@ func (tree *Tree) refreshNodes(dbName string) {
 	}
 	// Re-add the requested scope. Per-database work remains asynchronous.
 	tree.initializeNodes(ctx, dbName, generation)
+}
+
+// beginSearch gets the tree ready for a new search: the words, the count and
+// the nodes found by the last one are gone, and the nodes that it hid are
+// shown again. Where the cursor is and what is open stay as they are until the
+// first letter of the new search.
+func (tree *Tree) beginSearch() {
+	tree.restoreFilter()
+
+	tree.state.searchFoundNodes = []*tview.TreeNode{}
+	tree.state.currentFocusFoundNode = nil
+
+	tree.FoundNodeCountInput.SetText("")
+	tree.setPaddingTop(0)
+
+	// SetText tells the changed function, which would search for nothing and
+	// close what is open.
+	tree.Filter.SetChangedFunc(nil)
+	tree.Filter.SetText("")
+	tree.Filter.SetChangedFunc(tree.search)
 }
 
 func (tree *Tree) ClearSearch() {

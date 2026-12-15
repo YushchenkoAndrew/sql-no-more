@@ -2,11 +2,12 @@ package components
 
 import (
 	"strings"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 
 	"github.com/jorgerojas26/lazysql/app"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 )
 
 // SQLTokenType classifies a span of SQL text for syntax highlighting.
@@ -34,22 +35,16 @@ type SQLToken struct {
 	End   int // byte offset in the input (exclusive)
 }
 
-// sqllLexer tokenizes a SQL string.
-type sqllLexer struct {
-	input []rune
-	pos   int
-}
-
-// tokenizeSQL tokenizes a SQL string and returns color styles for each byte.
-// It returns a slice parallel to the input bytes mapping each to a tcell.Style.
-func tokenizeSQL(input string, defaultFg, defaultBg tcell.Color) []tcell.Style {
+// tokenizeSQL tokenizes a SQL string and returns color styles for each rune.
+// It returns a slice parallel to the runes of the input mapping each to a
+// tcell.Style. The dialect decides what a string, a comment or a name is.
+func tokenizeSQL(dialect sqlstmt.Dialect, input string, defaultFg, defaultBg tcell.Color) []tcell.Style {
 	if input == "" {
 		return nil
 	}
 
-	tokens := tokenize(input)
-	runes := []rune(input)
-	styles := make([]tcell.Style, len(runes))
+	tokens := tokenizeIn(dialect, input)
+	styles := make([]tcell.Style, utf8.RuneCountInString(input))
 
 	// Default style
 	defStyle := tcell.StyleDefault.Foreground(defaultFg).Background(defaultBg)
@@ -59,284 +54,91 @@ func tokenizeSQL(input string, defaultFg, defaultBg tcell.Color) []tcell.Style {
 		styles[i] = defStyle
 	}
 
+	// The tokens are in order, so the position in runes is counted on the way.
+	runePos, bytePos := 0, 0
 	for _, tok := range tokens {
-		color := colorForToken(tok.Type)
-		for i := tok.Start; i < tok.End && i < len(styles); i++ {
-			fg := color
-			if fg == tcell.ColorDefault {
-				fg = defaultFg
-			}
-			styles[i] = tcell.StyleDefault.Foreground(fg).Background(defaultBg)
+		runePos += utf8.RuneCountInString(input[bytePos:tok.Start])
+		length := utf8.RuneCountInString(input[tok.Start:tok.End])
+		bytePos = tok.End
+
+		fg := colorForToken(tok.Type)
+		if fg == tcell.ColorDefault {
+			fg = defaultFg
 		}
+		style := tcell.StyleDefault.Foreground(fg).Background(defaultBg)
+
+		for i := runePos; i < runePos+length && i < len(styles); i++ {
+			styles[i] = style
+		}
+		runePos += length
 	}
 
 	return styles
 }
 
-// tokenize splits SQL input into tokens.
+// tokenize splits SQL of which the dialect is not known into tokens.
 func tokenize(input string) []SQLToken {
-	l := &sqllLexer{
-		input: []rune(input),
-		pos:   0,
-	}
-	var tokens []SQLToken
+	return tokenizeIn(sqlstmt.Generic, input)
+}
 
-	for l.pos < len(l.input) {
-		ch := l.input[l.pos]
+// tokenizeIn splits SQL input into tokens, on top of the scanner that the
+// statement splitter and the export check use as well, so that all of them
+// agree on where a string or a comment ends. Text that is no token of its own
+// (a lone colon, an @) is left out.
+func tokenizeIn(dialect sqlstmt.Dialect, input string) []SQLToken {
+	scanned := sqlstmt.Scan(dialect, input)
+	tokens := make([]SQLToken, 0, len(scanned))
 
-		switch {
-		case ch == '-' && l.peek() == '-':
-			tokens = append(tokens, l.readComment())
-		case ch == '/' && l.peek() == '*':
-			tokens = append(tokens, l.readBlockComment())
-		case ch == '\'':
-			tokens = append(tokens, l.readString())
-		case ch == '"':
-			tokens = append(tokens, l.readQuotedIdentifier())
-		case ch == '`':
-			tokens = append(tokens, l.readBacktickIdentifier())
-		case ch == '$' && l.peekRune(1) != '(' && l.peekRune(1) != '\'':
-			// Positional parameter like $1
-			tokens = append(tokens, l.readParameter())
-		case ch == '?':
-			tokens = append(tokens, SQLToken{Type: TokenParameter, Start: l.pos, End: l.pos + 1})
-			l.pos++
-		case ch == ':' && l.pos+1 < len(l.input) && !unicode.IsSpace(l.input[l.pos+1]) && l.input[l.pos+1] != ':' && l.input[l.pos+1] != '=':
-			// Named parameter :name
-			tokens = append(tokens, l.readNamedParameter())
-		case isDigit(ch) || (ch == '.' && l.pos+1 < len(l.input) && isDigit(l.input[l.pos+1])):
-			tokens = append(tokens, l.readNumber())
-		case isLetter(ch) || ch == '_':
-			tokens = append(tokens, l.readIdentOrKeyword())
-		case isOperator(ch):
-			tokens = append(tokens, l.readOperator())
-		case isPunctuation(ch):
-			tokens = append(tokens, SQLToken{Type: TokenPunctuation, Start: l.pos, End: l.pos + 1})
-			l.pos++
+	for _, tok := range scanned {
+		var kind SQLTokenType
+
+		switch tok.Kind {
+		case sqlstmt.Space:
+			kind = TokenWhitespace
+		case sqlstmt.LineComment, sqlstmt.BlockComment:
+			kind = TokenComment
+		case sqlstmt.String, sqlstmt.DollarString:
+			kind = TokenString
+		case sqlstmt.QuotedIdent:
+			kind = TokenIdentifier
+		case sqlstmt.Number:
+			kind = TokenNumber
+		case sqlstmt.Param:
+			kind = TokenParameter
+		case sqlstmt.Operator:
+			kind = TokenOperator
+		case sqlstmt.Punct, sqlstmt.Semicolon:
+			kind = TokenPunctuation
+		case sqlstmt.Word:
+			kind = classifyWord(input, tok)
 		default:
-			// Whitespace or unknown
-			start := l.pos
-			for l.pos < len(l.input) && (unicode.IsSpace(l.input[l.pos]) || l.input[l.pos] == 0) {
-				l.pos++
-			}
-			if l.pos > start {
-				tokens = append(tokens, SQLToken{Type: TokenWhitespace, Start: start, End: l.pos})
-			} else {
-				l.pos++
-			}
+			continue
 		}
+
+		tokens = append(tokens, SQLToken{Type: kind, Start: tok.Start, End: tok.End})
 	}
 
 	return tokens
 }
 
-// --- Lexer helpers ---
+// classifyWord tells a keyword, a type, a boolean, a function call and a plain
+// name apart.
+func classifyWord(input string, tok sqlstmt.Token) SQLTokenType {
+	upper := strings.ToUpper(input[tok.Start:tok.End])
 
-func (l *sqllLexer) peek() rune {
-	if l.pos+1 < len(l.input) {
-		return l.input[l.pos+1]
-	}
-	return 0
-}
-
-func (l *sqllLexer) peekRune(n int) rune {
-	if l.pos+n < len(l.input) {
-		return l.input[l.pos+n]
-	}
-	return 0
-}
-
-func (l *sqllLexer) readComment() SQLToken {
-	start := l.pos
-	for l.pos < len(l.input) && l.input[l.pos] != '\n' {
-		l.pos++
-	}
-	return SQLToken{Type: TokenComment, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readBlockComment() SQLToken {
-	start := l.pos
-	l.pos += 2 // skip /*
-	for l.pos < len(l.input) {
-		if l.input[l.pos] == '*' && l.peek() == '/' {
-			l.pos += 2
-			break
-		}
-		l.pos++
-	}
-	return SQLToken{Type: TokenComment, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readString() SQLToken {
-	start := l.pos
-	quote := l.input[l.pos]
-	l.pos++ // skip opening quote
-	for l.pos < len(l.input) {
-		ch := l.input[l.pos]
-		if ch == quote {
-			l.pos++ // skip closing quote
-			// Handle escaped quotes: ''
-			if l.pos < len(l.input) && l.input[l.pos] == quote {
-				l.pos++
-				continue
-			}
-			break
-		}
-		l.pos++
-	}
-	return SQLToken{Type: TokenString, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readQuotedIdentifier() SQLToken {
-	start := l.pos
-	l.pos++ // skip opening "
-	for l.pos < len(l.input) {
-		if l.input[l.pos] == '"' {
-			l.pos++ // skip closing "
-			// Handle escaped quotes: ""
-			if l.pos < len(l.input) && l.input[l.pos] == '"' {
-				l.pos++
-				continue
-			}
-			break
-		}
-		l.pos++
-	}
-	return SQLToken{Type: TokenIdentifier, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readBacktickIdentifier() SQLToken {
-	start := l.pos
-	l.pos++ // skip opening `
-	for l.pos < len(l.input) {
-		if l.input[l.pos] == '`' {
-			l.pos++ // skip closing `
-			break
-		}
-		l.pos++
-	}
-	return SQLToken{Type: TokenIdentifier, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readParameter() SQLToken {
-	start := l.pos
-	l.pos++ // skip $
-	for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
-		l.pos++
-	}
-	return SQLToken{Type: TokenParameter, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readNamedParameter() SQLToken {
-	start := l.pos
-	l.pos++ // skip :
-	for l.pos < len(l.input) && (isLetter(l.input[l.pos]) || isDigit(l.input[l.pos]) || l.input[l.pos] == '_') {
-		l.pos++
-	}
-	return SQLToken{Type: TokenParameter, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readNumber() SQLToken {
-	start := l.pos
-	// Optional leading dot
-	if l.input[l.pos] == '.' {
-		l.pos++
-	}
-	for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
-		l.pos++
-	}
-	// Optional decimal part
-	if l.pos < len(l.input) && l.input[l.pos] == '.' {
-		l.pos++
-		for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
-			l.pos++
-		}
-	}
-	// Optional exponent
-	if l.pos < len(l.input) && (l.input[l.pos] == 'e' || l.input[l.pos] == 'E') {
-		l.pos++
-		if l.pos < len(l.input) && (l.input[l.pos] == '+' || l.input[l.pos] == '-') {
-			l.pos++
-		}
-		for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
-			l.pos++
-		}
-	}
-	return SQLToken{Type: TokenNumber, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readIdentOrKeyword() SQLToken {
-	start := l.pos
-	for l.pos < len(l.input) && (isLetter(l.input[l.pos]) || isDigit(l.input[l.pos]) || l.input[l.pos] == '_') {
-		l.pos++
-	}
-	word := string(l.input[start:l.pos])
-	upper := strings.ToUpper(word)
-
-	if isKeyword(upper) {
-		return SQLToken{Type: TokenKeyword, Start: start, End: l.pos}
-	}
-	if isType(upper) {
-		return SQLToken{Type: TokenTypeDef, Start: start, End: l.pos}
-	}
-	if isBoolean(upper) {
-		return SQLToken{Type: TokenBoolean, Start: start, End: l.pos}
-	}
-	// Check if followed by ( -- could be a function call
-	if l.pos < len(l.input) && l.input[l.pos] == '(' {
-		return SQLToken{Type: TokenFunction, Start: start, End: l.pos}
+	switch {
+	case isKeyword(upper):
+		return TokenKeyword
+	case isType(upper):
+		return TokenTypeDef
+	case isBoolean(upper):
+		return TokenBoolean
+	case tok.End < len(input) && input[tok.End] == '(':
+		// A name followed by a parenthesis is a function call.
+		return TokenFunction
 	}
 
-	return SQLToken{Type: TokenIdentifier, Start: start, End: l.pos}
-}
-
-func (l *sqllLexer) readOperator() SQLToken {
-	start := l.pos
-	ch := l.input[l.pos]
-	l.pos++
-
-	// Multi-char operators
-	if ch == '<' && l.pos < len(l.input) {
-		if l.input[l.pos] == '=' || l.input[l.pos] == '>' {
-			l.pos++
-		}
-	} else if ch == '>' && l.pos < len(l.input) && l.input[l.pos] == '=' {
-		l.pos++
-	} else if ch == '!' && l.pos < len(l.input) && l.input[l.pos] == '=' {
-		l.pos++
-	} else if ch == ':' && l.pos < len(l.input) && l.input[l.pos] == '=' {
-		l.pos++
-	} else if ch == '|' && l.pos < len(l.input) && l.input[l.pos] == '|' {
-		l.pos++
-	}
-
-	return SQLToken{Type: TokenOperator, Start: start, End: l.pos}
-}
-
-// --- Character classification ---
-
-func isLetter(ch rune) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch > 127
-}
-
-func isDigit(ch rune) bool {
-	return ch >= '0' && ch <= '9'
-}
-
-func isOperator(ch rune) bool {
-	switch ch {
-	case '=', '<', '>', '!', '+', '-', '*', '/', '%', '|', '&', '^', '~':
-		return true
-	}
-	return false
-}
-
-func isPunctuation(ch rune) bool {
-	switch ch {
-	case '(', ')', ',', ';', '.', '[', ']':
-		return true
-	}
-	return false
+	return TokenIdentifier
 }
 
 // --- Color mapping ---

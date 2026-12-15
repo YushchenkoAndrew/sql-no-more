@@ -5,6 +5,11 @@
 [application]
 DefaultPageSize = 100
 max_query_rows = 1000
+query_parameters = true
+snapshots_per_tab = 5
+snapshot_memory_mb = 32
+transaction_idle_warning_seconds = 300
+write_protection = "standard"
 schema_bulk_load_threshold = 200
 exact_count_threshold = 50000
 exact_count_timeout_ms = 200

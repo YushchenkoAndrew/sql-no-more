@@ -732,3 +732,70 @@ DefaultPageSize = 500
 		t.Errorf("MaxIdleConnections = %d, want %d (default)", App.config.AppConfig.MaxIdleConnections, models.DefaultMaxIdleConnections)
 	}
 }
+
+func TestResultMemoryBudgetConfig(t *testing.T) {
+	if got := defaultConfig().AppConfig.MaxResultMemoryMB; got != models.DefaultMaxResultMemoryMB {
+		t.Fatalf("MaxResultMemoryMB = %d, want %d", got, models.DefaultMaxResultMemoryMB)
+	}
+
+	tests := []struct {
+		megabytes int
+		want      int64
+	}{
+		{64, 64 << 20},
+		{1, 1 << 20},
+		{0, int64(models.DefaultMaxResultMemoryMB) << 20}, // 0 does not turn the budget off
+		{-1, int64(models.DefaultMaxResultMemoryMB) << 20},
+	}
+	for _, tt := range tests {
+		if got := (models.AppConfig{MaxResultMemoryMB: tt.megabytes}).ResultMemoryBudget(); got != tt.want {
+			t.Errorf("ResultMemoryBudget() with %d MB = %d, want %d", tt.megabytes, got, tt.want)
+		}
+	}
+}
+
+func TestLoadConfigMaxResultMemory(t *testing.T) {
+	originalConfig := App.config
+	originalDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		App.config = originalConfig
+		_ = os.Chdir(originalDir)
+	})
+
+	tmpDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(tmpDir, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(tmpDir, "config.toml")
+
+	write := func(text string) {
+		t.Helper()
+
+		if err := os.WriteFile(configPath, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("[application]\nmax_query_rows = 0\nmax_result_memory_mb = 32\n")
+	App.config = defaultConfig()
+
+	if err := LoadConfig(configPath); err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if got := App.config.AppConfig.MaxResultMemoryMB; got != 32 {
+		t.Errorf("MaxResultMemoryMB = %d, want 32", got)
+	}
+
+	write("[application]\nmax_result_memory_mb = -4\n")
+	App.config = defaultConfig()
+
+	if err := LoadConfig(configPath); err == nil {
+		t.Error("LoadConfig() accepted a negative max_result_memory_mb")
+	}
+}

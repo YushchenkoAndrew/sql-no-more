@@ -9,6 +9,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/drivers"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -24,6 +25,9 @@ type connectionInfo struct {
 	// Database is the database of the URL, or the file of SQLite.
 	Database string
 	ReadOnly bool
+	// Env is the tag of the connection (production, staging...), shown first among
+	// the words of the chip and never dropped for lack of room.
+	Env writeguard.Env
 }
 
 // providerLabel is the name of a database system as people write it.
@@ -50,7 +54,7 @@ func providerLabel(provider string) string {
 // the separate fields, as it does when the connection is opened. provider is
 // the name that the driver reports, and is what decides how the rest is read.
 func newConnectionInfo(connection models.Connection, provider string) connectionInfo {
-	info := connectionInfo{ReadOnly: connection.ReadOnly}
+	info := connectionInfo{ReadOnly: connection.ReadOnly, Env: writeguard.ParseEnv(connection.Environment)}
 
 	if connection.URL != "" {
 		info.fromURL(connection.URL)

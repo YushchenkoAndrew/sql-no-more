@@ -13,6 +13,8 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/xo/dburl"
 
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/coltype"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -215,6 +217,7 @@ func (db *ClickHouse) GetRecords(ctx context.Context, database, table, where, so
 		return PageResult{Query: queryString}, err
 	}
 
+	columnInfo := coltype.FromSQLAll(columns, columnTypes)
 	paginatedResults := [][]string{columns}
 
 	for rows.Next() {
@@ -227,11 +230,11 @@ func (db *ClickHouse) GetRecords(ctx context.Context, database, table, where, so
 		for i, value := range values {
 			switch {
 			case nulls[i]:
-				row = append(row, "NULL&")
+				row = append(row, cellmark.Null)
 			case value == "":
-				row = append(row, "EMPTY&")
+				row = append(row, cellmark.Empty)
 			default:
-				row = append(row, value)
+				row = append(row, cellmark.Text(value))
 			}
 		}
 
@@ -245,7 +248,10 @@ func (db *ClickHouse) GetRecords(ctx context.Context, database, table, where, so
 		return PageResult{Query: queryString}, err
 	}
 
-	return newPageResult(paginatedResults, queryString, pageSize), nil
+	page := newPageResult(paginatedResults, queryString, pageSize)
+	page.Columns = columnInfo
+
+	return page, nil
 }
 
 func (db *ClickHouse) ExecuteQuery(ctx context.Context, _, query string) ([][]string, int, error) {
@@ -329,8 +335,14 @@ func (db *ClickHouse) DeleteRecord(ctx context.Context, database, table, primary
 	return err
 }
 
-func (db *ClickHouse) ExecuteDMLStatement(ctx context.Context, _, query string) (string, error) {
-	res, err := db.Connection.ExecContext(contextOrBackground(ctx), query)
+func (db *ClickHouse) ExecuteDMLStatement(ctx context.Context, database, query string) (string, error) {
+	return db.ExecuteBoundDMLStatement(ctx, database, query, nil)
+}
+
+// ExecuteBoundDMLStatement runs a statement that has placeholders (?) with the
+// arguments for them.
+func (db *ClickHouse) ExecuteBoundDMLStatement(ctx context.Context, _, query string, args []any) (string, error) {
+	res, err := db.Connection.ExecContext(contextOrBackground(ctx), query, args...)
 	if err != nil {
 		return "", err
 	}
@@ -1127,18 +1139,29 @@ func (db *ClickHouse) GetExactRowCount(ctx context.Context, database, table, whe
 	err := db.Connection.QueryRowContext(contextOrBackground(ctx), query).Scan(&count)
 	return count, err
 }
-func (db *ClickHouse) StreamQuery(ctx context.Context, _, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
-	return streamQueryWithScanner(ctx, db.Connection, query, maxRows, onBatch, func(rows *sql.Rows, _ int) ([]string, error) {
+func (db *ClickHouse) StreamQuery(ctx context.Context, database, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return db.StreamBoundQuery(ctx, database, query, nil, maxRows, onBatch)
+}
+
+// StreamBoundQuery is StreamQuery for a query that has placeholders (?) with
+// the arguments for them.
+func (db *ClickHouse) StreamBoundQuery(ctx context.Context, _, query string, args []any, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return streamBoundQueryWithScanner(ctx, db.Connection, query, args, maxRows, onBatch, func(rows *sql.Rows, _ int) ([]string, error) {
 		types, err := rows.ColumnTypes()
 		if err != nil {
 			return nil, err
 		}
 		values, nulls, err := scanClickHouseRow(rows, types)
+		if err != nil {
+			return nil, err
+		}
 		for i := range values {
 			if nulls[i] {
-				values[i] = "NULL"
+				values[i] = cellmark.Null
+			} else {
+				values[i] = cellmark.Text(values[i])
 			}
 		}
-		return values, err
+		return values, nil
 	})
 }

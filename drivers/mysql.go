@@ -12,6 +12,7 @@ import (
 	"github.com/xo/dburl"
 
 	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -462,6 +463,7 @@ func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort st
 		return PageResult{Query: queryString}, err
 	}
 
+	columnInfo := resultColumns(paginatedRows, columns)
 	paginatedResults := [][]string{columns}
 
 	// The values are scanned into the same places for every row; each row
@@ -482,12 +484,12 @@ func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort st
 		for _, col := range nullStringSlice {
 			if col.Valid {
 				if col.String == "" {
-					row = append(row, "EMPTY&")
+					row = append(row, cellmark.Empty)
 				} else {
-					row = append(row, col.String)
+					row = append(row, cellmark.Text(col.String))
 				}
 			} else {
-				row = append(row, "NULL&")
+				row = append(row, cellmark.Null)
 			}
 		}
 
@@ -505,7 +507,10 @@ func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort st
 	queryString = strings.Replace(queryString, "?", strconv.Itoa(offset), 1)
 	queryString = strings.Replace(queryString, "?", strconv.Itoa(fetchLimit), 1)
 
-	return newPageResult(paginatedResults, queryString, pageSize), nil
+	page := newPageResult(paginatedResults, queryString, pageSize)
+	page.Columns = columnInfo
+
+	return page, nil
 }
 
 func (db *MySQL) GetEstimatedRowCount(ctx context.Context, database, table string) (*int64, error) {
@@ -560,13 +565,36 @@ func (db *MySQL) GetExactRowCount(ctx context.Context, database, table, where st
 // StreamQuery incrementally emits interactive SQL results and honors context
 // cancellation through database/sql.
 func (db *MySQL) StreamQuery(ctx context.Context, database, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return db.StreamBoundQuery(ctx, database, query, nil, maxRows, onBatch)
+}
+
+// StreamBoundQuery is StreamQuery for a query that has placeholders (?) with
+// the arguments for them.
+func (db *MySQL) StreamBoundQuery(ctx context.Context, database, query string, args []any, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
 	conn, cleanup, err := db.editorConnection(ctx, database)
 	if err != nil {
 		return QueryStreamResult{}, err
 	}
 	defer cleanup()
 
-	return streamQuery(ctx, conn, query, maxRows, onBatch)
+	return streamBoundQueryWithScanner(ctx, conn, query, args, maxRows, onBatch, newQueryRowScanner())
+}
+
+// BeginTransaction opens a transaction on a connection of its own, in the
+// database (see Transaction).
+func (db *MySQL) BeginTransaction(ctx context.Context, database string) (*Transaction, error) {
+	conn, cleanup, err := db.editorConnection(ctx, database)
+	if err != nil {
+		return nil, err
+	}
+
+	return beginTransaction(ctx, conn, cleanup, db.TransactionCaps())
+}
+
+// TransactionCaps: MySQL commits a transaction when a statement changes the
+// schema, and goes on after an error.
+func (db *MySQL) TransactionCaps() TransactionCaps {
+	return TransactionCaps{ImplicitCommit: true}
 }
 
 func (db *MySQL) ExecuteQuery(ctx context.Context, database, query string) ([][]string, int, error) {
@@ -639,6 +667,12 @@ func (db *MySQL) DeleteRecord(ctx context.Context, database, table, primaryKeyCo
 }
 
 func (db *MySQL) ExecuteDMLStatement(ctx context.Context, database, query string) (result string, err error) {
+	return db.ExecuteBoundDMLStatement(ctx, database, query, nil)
+}
+
+// ExecuteBoundDMLStatement runs a statement that has placeholders (?) with the
+// arguments for them.
+func (db *MySQL) ExecuteBoundDMLStatement(ctx context.Context, database, query string, args []any) (result string, err error) {
 	conn, cleanup, err := db.editorConnection(ctx, database)
 	if err != nil {
 		return "", err
@@ -646,7 +680,7 @@ func (db *MySQL) ExecuteDMLStatement(ctx context.Context, database, query string
 	defer cleanup()
 
 	ctx = contextOrBackground(ctx)
-	res, err := conn.ExecContext(ctx, query)
+	res, err := conn.ExecContext(ctx, query, args...)
 	if err != nil {
 		return "", err
 	}

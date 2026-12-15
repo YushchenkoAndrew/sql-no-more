@@ -6,6 +6,8 @@ import (
 	"unicode"
 
 	"github.com/lithammer/fuzzysearch/fuzzy"
+
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 )
 
 // CompletionItem represents a single autocomplete suggestion.
@@ -205,8 +207,13 @@ func extractCompletionContext(text string, cursorPos int) (prefix, tableName str
 // Returns aliases visible at cursorPos (aliases from outer scopes are visible,
 // but aliases from deeper subqueries are not).
 func resolveAliases(sql string, cursorPos int) map[string]string {
-	ctx := scanSQLContext(sql)
-	depth := cursorDepth(sql, cursorPos)
+	return resolveAliasesIn(sqlstmt.Generic, sql, cursorPos)
+}
+
+// resolveAliasesIn is resolveAliases for text of a known dialect.
+func resolveAliasesIn(dialect sqlstmt.Dialect, sql string, cursorPos int) map[string]string {
+	ctx := scanSQLContextIn(dialect, sql)
+	depth := cursorDepthIn(dialect, sql, cursorPos)
 	result := make(map[string]string)
 
 	// Table ref aliases, filtered by subquery depth.
@@ -230,12 +237,17 @@ func resolveAliases(sql string, cursorPos int) map[string]string {
 // handles subquery scoping — a cursor inside a subquery won't see tables
 // from the outer query as the "hint".
 func extractTableHint(text string, cursorPos int) string {
+	return extractTableHintIn(sqlstmt.Generic, text, cursorPos)
+}
+
+// extractTableHintIn is extractTableHint for text of a known dialect.
+func extractTableHintIn(dialect sqlstmt.Dialect, text string, cursorPos int) string {
 	if cursorPos > len(text) {
 		cursorPos = len(text)
 	}
 
-	ctx := scanSQLContext(text)
-	depth := cursorDepth(text, cursorPos)
+	ctx := scanSQLContextIn(dialect, text)
+	depth := cursorDepthIn(dialect, text, cursorPos)
 
 	// Find the table reference closest to (but before) the cursor at the
 	// same nesting depth.

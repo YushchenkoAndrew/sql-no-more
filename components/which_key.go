@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/app"
 )
@@ -88,6 +89,10 @@ func whichKeyHints(pending string) (title string, items []whichKey) {
 		return command + "  to a character…", []whichKey{{"<char>", "the character to go to"}}
 	case "r":
 		return "r  replace…", []whichKey{{"<char>", "the new character"}}
+	case "q":
+		return "q  record a macro…", []whichKey{{"a-z 0-9", "the register to record into (A-Z adds to it)"}}
+	case "@":
+		return "@  play a macro…", []whichKey{{"a-z 0-9", "the register to play"}, {"@", "the one that was played last"}}
 	case "\"":
 		return "\"  register…", []whichKey{{"<name>", "there is one register, any name works"}}
 	}
@@ -131,13 +136,34 @@ func (e *SQLEditor) armWhichKey() {
 
 	// Nothing is drawn unless a key arrives, so the box asks for a draw when
 	// its time has come.
-	e.whichKeyTimer = time.AfterFunc(whichKeyDelay, func() {
-		if app.App == nil {
-			return
-		}
+	// The application is taken now, in the goroutine of the keys, and not when
+	// the timer fires: a timer that is left must not read the global later.
+	var application *tview.Application
+	if app.App != nil {
+		application = app.App.Application
+	}
 
-		app.App.QueueUpdateDraw(func() {})
+	if application == nil {
+		return
+	}
+
+	e.whichKeyTimer = time.AfterFunc(whichKeyDelay, func() {
+		application.QueueUpdateDraw(func() {})
 	})
+}
+
+// stopWhichKey drops the timer that asks for a draw, for an editor that is
+// done with: a timer that is left runs once more, after its owner is gone.
+func (e *SQLEditor) stopWhichKey() {
+	if e == nil {
+		return
+	}
+
+	if e.whichKeyTimer != nil {
+		e.whichKeyTimer.Stop()
+	}
+
+	e.whichKeyFor = ""
 }
 
 // drawWhichKey draws the box in the lower right corner of the text.

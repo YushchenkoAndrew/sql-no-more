@@ -126,7 +126,7 @@ var ThemePresets = map[string]map[string]string{
 		"PrimaryText":            "default",
 		"ActiveBorder":           "green",
 		"SecondaryText":          "#2563C9",
-		"TertiaryText":           "cyan",
+		"TertiaryText":           "aqua",
 		"InverseText":            "gray",
 		"ContrastSecondaryText":  "white",
 

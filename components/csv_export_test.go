@@ -480,8 +480,10 @@ func TestCanExportAllQueryResultsRequiresShownSafeResultAndStreamingDriver(t *te
 	}
 }
 
+// Text that looks like a marker reaches the table escaped by the driver (see
+// internal/cellmark), and the export writes it as it was.
 func TestQueryExportsPreserveLiteralCellMarkers(t *testing.T) {
-	rows := [][]string{{"NULL&", "EMPTY&", "DEFAULT&"}}
+	rows := [][]string{{"NULL&&", "EMPTY&&", "DEFAULT&&"}}
 	driver := &csvExportDriver{streamBatches: []drivers.QueryBatch{{Columns: []string{"NULL&", "b", "c"}, Rows: rows}}}
 	table := newCSVExportTestTable(driver)
 	table.Editor = NewSQLEditor("")

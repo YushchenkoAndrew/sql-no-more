@@ -1,6 +1,10 @@
 package components
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+)
 
 // isReplaySafeQuery accepts only result-producing SQL whose text can be
 // conservatively replayed for an Export All Results operation. It is
@@ -240,204 +244,72 @@ func replayWordSequence(tokens []replayToken, start int, words ...string) bool {
 	return true
 }
 
+// tokenizeReplayQuery reads the query with the scanner that the editor uses,
+// in the Generic dialect: the export does not know how the server will read the
+// text, so anything that depends on the dialect is refused (ok is false)
+// instead of guessed. That is a backslash in a string, a # comment, a -- without
+// a blank behind it, a /*! comment that MySQL runs, a comment inside a comment,
+// and text that is not closed.
 func tokenizeReplayQuery(query string) ([]replayToken, bool) {
 	var tokens []replayToken
 	depth := 0
-	for i := 0; i < len(query); {
-		c := query[i]
-		switch {
-		case isReplaySpace(c):
-			i++
-		case c == '-' && i+1 < len(query) && query[i+1] == '-':
-			// MySQL requires whitespace after --; otherwise this is arithmetic.
-			if i+2 < len(query) && !isReplaySpace(query[i+2]) {
-				return nil, false
-			}
-			i += 2
-			for i < len(query) && query[i] != '\n' {
-				i++
-			}
-		case c == '#':
-			// # is a comment in MySQL but an operator in PostgreSQL. A
-			// dialect-neutral classifier cannot safely discard its remainder.
+
+	for _, tok := range sqlstmt.Scan(sqlstmt.Generic, query) {
+		if tok.Flags&(sqlstmt.Unterminated|sqlstmt.Ambiguous) != 0 && tok.Kind != sqlstmt.QuotedIdent {
 			return nil, false
-		case c == '/' && i+1 < len(query) && query[i+1] == '*':
-			var ok bool
-			i, ok = skipReplayBlockComment(query, i+2)
-			if !ok {
+		}
+
+		text := tok.Text(query)
+
+		switch tok.Kind {
+		case sqlstmt.Space:
+			// A NUL byte is blank to the scanner, and may not be to the server.
+			if strings.IndexByte(text, 0) >= 0 {
 				return nil, false
 			}
-		case c == '\'' || c == '"' || c == '`':
-			var ok bool
-			i, ok = skipReplayQuoted(query, i, c)
-			if !ok {
-				return nil, false
-			}
+		case sqlstmt.LineComment, sqlstmt.BlockComment:
+		case sqlstmt.String, sqlstmt.DollarString:
 			tokens = append(tokens, replayToken{kind: replayTokenQuoted, depth: depth})
-		case c == '[':
-			start := i
-			var ok bool
-			i, ok = skipReplayBracketQuote(query, i+1)
+		case sqlstmt.QuotedIdent:
+			if tok.Flags&sqlstmt.Unterminated != 0 {
+				return nil, false
+			}
 			// Brackets can also enclose PostgreSQL array expressions. Only
 			// simple identifiers are unambiguous enough for automatic replay.
-			if !ok || strings.ContainsAny(query[start+1:i-1], "('`\"/[\\\\") {
+			if text[0] == '[' && strings.ContainsAny(text[1:len(text)-1], "('`\"/[\\") {
+				return nil, false
+			}
+			if text[0] != '[' && tok.Flags&sqlstmt.Ambiguous != 0 {
 				return nil, false
 			}
 			tokens = append(tokens, replayToken{kind: replayTokenQuoted, depth: depth})
-		case c == '$':
-			if replayDollarQuoteStart(query, i) {
-				end, ok := skipReplayDollarQuote(query, i)
-				if !ok {
-					return nil, false
-				}
-				i = end
-				tokens = append(tokens, replayToken{kind: replayTokenQuoted, depth: depth})
-				continue
-			}
-			// A dollar parameter or operator is punctuation, not a word.
-			tokens = append(tokens, replayToken{kind: replayTokenPunctuation, depth: depth})
-			i++
-		case c == ';':
+		case sqlstmt.Semicolon:
 			tokens = append(tokens, replayToken{kind: replayTokenSemicolon, depth: depth})
-			i++
-		case c == '(':
-			tokens = append(tokens, replayToken{text: "(", kind: replayTokenPunctuation, depth: depth})
-			depth++
-			i++
-		case c == ')':
-			if depth == 0 {
-				return nil, false
-			}
-			depth--
-			tokens = append(tokens, replayToken{text: ")", kind: replayTokenPunctuation, depth: depth})
-			i++
-		case isReplayWordStart(c):
-			start := i
-			i++
-			for i < len(query) && isReplayWordPart(query[i]) {
-				i++
-			}
-			tokens = append(tokens, replayToken{
-				text:  strings.ToUpper(query[start:i]),
-				kind:  replayTokenWord,
-				depth: depth,
-			})
+		case sqlstmt.Word:
+			tokens = append(tokens, replayToken{text: strings.ToUpper(text), kind: replayTokenWord, depth: depth})
 		default:
-			tokens = append(tokens, replayToken{text: string(c), kind: replayTokenPunctuation, depth: depth})
-			i++
+			// Everything else is punctuation, one character at a time, so that
+			// whitespace and comments cannot split or hide a pair such as := .
+			for i := 0; i < len(text); i++ {
+				switch c := text[i]; c {
+				case '[':
+					// An unclosed bracket cannot be classified.
+					return nil, false
+				case '(':
+					tokens = append(tokens, replayToken{text: "(", kind: replayTokenPunctuation, depth: depth})
+					depth++
+				case ')':
+					if depth == 0 {
+						return nil, false
+					}
+					depth--
+					tokens = append(tokens, replayToken{text: ")", kind: replayTokenPunctuation, depth: depth})
+				default:
+					tokens = append(tokens, replayToken{text: string(c), kind: replayTokenPunctuation, depth: depth})
+				}
+			}
 		}
 	}
+
 	return tokens, depth == 0
-}
-
-func skipReplayBlockComment(query string, start int) (int, bool) {
-	// MySQL and MariaDB execute these comments as SQL.
-	if strings.HasPrefix(query[start:], "!") || strings.HasPrefix(query[start:], "M!") {
-		return len(query), false
-	}
-	depth := 1
-	for i := start; i < len(query)-1; i++ {
-		if query[i] == '/' && query[i+1] == '*' {
-			// Nested block comments have different termination rules across
-			// providers; do not hide potentially executable text inside them.
-			return len(query), false
-		}
-		if query[i] == '*' && query[i+1] == '/' {
-			depth--
-			if depth == 0 {
-				return i + 2, true
-			}
-			i++
-		}
-	}
-	return len(query), false
-}
-
-func skipReplayQuoted(query string, start int, quote byte) (int, bool) {
-	for i := start + 1; i < len(query); i++ {
-		if query[i] == '\\' {
-			// Backslash escaping depends on dialect and session SQL modes.
-			return len(query), false
-		}
-		if query[i] != quote {
-			continue
-		}
-		if i+1 < len(query) && query[i+1] == quote {
-			i++
-			continue
-		}
-		return i + 1, true
-	}
-	return len(query), false
-}
-
-func skipReplayBracketQuote(query string, start int) (int, bool) {
-	for i := start; i < len(query); i++ {
-		if query[i] != ']' {
-			continue
-		}
-		if i+1 < len(query) && query[i+1] == ']' {
-			i++
-			continue
-		}
-		return i + 1, true
-	}
-	return len(query), false
-}
-
-func replayDollarQuoteStart(query string, start int) bool {
-	if start+1 >= len(query) {
-		return false
-	}
-	if query[start+1] == '$' {
-		return true
-	}
-	if !isReplayWordStart(query[start+1]) {
-		return false
-	}
-	for i := start + 2; i < len(query); i++ {
-		if query[i] == '$' {
-			return true
-		}
-		if !isReplayWordPart(query[i]) {
-			return false
-		}
-	}
-	return false
-}
-
-func skipReplayDollarQuote(query string, start int) (int, bool) {
-	endTag := strings.IndexByte(query[start+1:], '$')
-	if endTag < 0 {
-		return start, false
-	}
-	endTag += start + 1
-	tag := query[start : endTag+1]
-	if len(tag) > 2 {
-		for i := 1; i < len(tag)-1; i++ {
-			if i == 1 && !isReplayWordStart(tag[i]) {
-				return start, false
-			}
-			if i > 1 && !isReplayWordPart(tag[i]) {
-				return start, false
-			}
-		}
-	}
-	closeAt := strings.Index(query[endTag+1:], tag)
-	if closeAt < 0 {
-		return len(query), false
-	}
-	return endTag + 1 + closeAt + len(tag), true
-}
-
-func isReplaySpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'
-}
-
-func isReplayWordStart(c byte) bool {
-	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_'
-}
-
-func isReplayWordPart(c byte) bool {
-	return isReplayWordStart(c) || c >= '0' && c <= '9' || c == '$'
 }

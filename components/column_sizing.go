@@ -1,6 +1,9 @@
 package components
 
-import "strings"
+import (
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/coltype"
+)
 
 // How wide a column of the results is, and why it stays that way.
 //
@@ -72,87 +75,48 @@ type columnType struct {
 	length, scale int
 }
 
-// parseColumnType reads the name of a type as the databases say it:
-// "character varying(20)", "numeric(10,2)", "Nullable(UUID)", "datetime2",
-// "int unsigned". The first word that is known sets the kind; the numbers in
-// the brackets are the length or the precision.
+// parseColumnType reads the name of a type as the databases say it. What a
+// name means is decided in one place, internal/coltype, which the sorting and
+// the drivers use too; the sizer only needs the part of it that sets a width.
 func parseColumnType(name string) columnType {
-	var (
-		t       columnType
-		numbers []int
-	)
-
-	words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_'
-	})
-
-	for _, word := range words {
-		base := strings.TrimRight(word, "0123456789")
-		if base == "" {
-			number := 0
-
-			for _, digit := range word {
-				number = number*10 + int(digit-'0')
-
-				if number > 1<<20 {
-					break
-				}
-			}
-
-			numbers = append(numbers, number)
-
-			continue
-		}
-
-		if t.kind == kindUnknown {
-			t.kind = kindOfWord(base)
-		}
-	}
-
-	if len(numbers) > 0 {
-		t.length = numbers[0]
-	}
-
-	if len(numbers) > 1 {
-		t.scale = numbers[1]
-	}
-
-	// bit(1) is a flag; a longer bit string is text.
-	if t.kind == kindBool && t.length > 1 {
-		t.kind = kindString
-	}
-
-	return t
+	return columnTypeOf(coltype.Parse(name))
 }
 
-func kindOfWord(word string) columnKind {
-	switch word {
-	case "uuid", "uniqueidentifier":
-		return kindUUID
-	case "bool", "boolean", "bit":
-		return kindBool
-	case "int", "uint", "integer", "tinyint", "smallint", "mediumint", "bigint",
-		"serial", "smallserial", "bigserial":
-		return kindInt
-	case "numeric", "decimal", "dec", "number", "float", "double", "real", "money", "smallmoney":
-		return kindDecimal
-	case "date":
-		return kindDate
-	case "time", "timetz":
-		return kindTime
-	case "timestamp", "timestamptz", "datetime", "smalldatetime", "datetimeoffset":
-		return kindTimestamp
-	case "json", "jsonb", "xml", "variant", "object", "array", "map", "tuple", "nested", "struct", "super":
-		return kindJSON
-	case "text", "tinytext", "mediumtext", "longtext", "ntext", "clob", "nclob",
-		"blob", "tinyblob", "mediumblob", "longblob", "bytea", "image":
-		return kindText
-	case "char", "varchar", "nvarchar", "nchar", "character", "bpchar", "fixedstring", "string",
-		"enum", "set", "citext", "interval", "binary", "varbinary", "name":
-		return kindString
+// columnTypeOf is what the sizer takes from a type. A float is sized like a
+// decimal (the digits are of any number), an interval like a short string, and
+// bytes like text, or like a string when they have a length.
+func columnTypeOf(t coltype.Type) columnType {
+	result := columnType{length: t.Length, scale: t.Scale}
+
+	switch t.Kind {
+	case coltype.KindBool:
+		result.kind = kindBool
+	case coltype.KindInt:
+		result.kind = kindInt
+	case coltype.KindDecimal, coltype.KindFloat:
+		result.kind = kindDecimal
+	case coltype.KindDate:
+		result.kind = kindDate
+	case coltype.KindTime:
+		result.kind = kindTime
+	case coltype.KindTimestamp:
+		result.kind = kindTimestamp
+	case coltype.KindUUID:
+		result.kind = kindUUID
+	case coltype.KindJSON:
+		result.kind = kindJSON
+	case coltype.KindText:
+		result.kind = kindText
+	case coltype.KindString, coltype.KindInterval:
+		result.kind = kindString
+	case coltype.KindBinary:
+		result.kind = kindText
+		if t.Length > 0 {
+			result.kind = kindString
+		}
 	}
 
-	return kindUnknown
+	return result
 }
 
 // percentile is the share of the sampled values that the width has to show.
@@ -308,7 +272,7 @@ func (s *columnSizer) width(column int) int {
 
 // isMarker says whether a cell stands for NULL, EMPTY or DEFAULT.
 func isMarker(raw string) bool {
-	return raw == "NULL&" || raw == "EMPTY&" || raw == "DEFAULT&"
+	return cellmark.Is(raw)
 }
 
 // looksLikeUUID is the form 8-4-4-4-12 of hexadecimal digits.
@@ -401,6 +365,33 @@ func (s *columnSizer) setTypes(byName map[string]columnType) []int {
 
 	for i, name := range s.names {
 		if t, ok := byName[name]; ok && t != s.types[i] {
+			s.types[i] = t
+			changed = true
+		}
+	}
+
+	if !changed {
+		return nil
+	}
+
+	return s.refresh()
+}
+
+// setTypesByPosition tells the sizer the types of the columns of a result, one
+// for each column in order, when the result says what they are. It is for the
+// result of a query, where the same name can be in two columns (a join), so the
+// name cannot say which column is meant. A list that is not as long as the
+// header is not for this result and is ignored. It returns the columns that
+// became wider.
+func (s *columnSizer) setTypesByPosition(types []columnType) []int {
+	if s == nil || len(types) != len(s.types) {
+		return nil
+	}
+
+	changed := false
+
+	for i, t := range types {
+		if t != s.types[i] {
 			s.types[i] = t
 			changed = true
 		}

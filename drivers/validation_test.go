@@ -1,6 +1,10 @@
 package drivers
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+)
 
 func TestIsQueryMutation(t *testing.T) {
 	tests := []struct {
@@ -132,5 +136,57 @@ func TestValidateQueryForReadOnly(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A script is several statements, and any of them may change data. These
+// queries were all accepted in read-only mode before the check read tokens.
+func TestIsQueryMutationReadsWholeScripts(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  sqlstmt.Dialect
+		query    string
+		expected bool
+	}{
+		{"mutation after a select", sqlstmt.Generic, "SELECT 1; DELETE FROM users", true},
+		{"mutation after a select and a line break", sqlstmt.Postgres, "SELECT 1;\nUPDATE users SET a = 1", true},
+		{"mutation after a comment after a select", sqlstmt.Postgres, "SELECT 1; -- next\nDROP TABLE users", true},
+		{"mutation after an empty statement", sqlstmt.Postgres, ";; DELETE FROM users", true},
+		{"only selects", sqlstmt.Postgres, "SELECT 1; SELECT 2;", false},
+		{"semicolon inside a string", sqlstmt.Postgres, "SELECT 'a; DELETE FROM users'", false},
+		{"keyword inside a dollar quoted string", sqlstmt.Postgres, "SELECT $$ DELETE FROM users; $$", false},
+		{"keyword in a quoted name", sqlstmt.Postgres, `SELECT "delete" FROM t`, false},
+		{"backslash decides where the string ends in postgres", sqlstmt.Postgres, `SELECT 'a\'; DELETE FROM users; --'`, true},
+		{"backslash decides where the string ends in mysql", sqlstmt.MySQL, `SELECT 'a\'; DELETE FROM users; --'`, false},
+		{"explain analyze runs the delete", sqlstmt.Postgres, "EXPLAIN ANALYZE DELETE FROM users", true},
+		{"explain analyze with options runs the update", sqlstmt.Postgres, "EXPLAIN (ANALYZE, BUFFERS) UPDATE users SET a = 1", true},
+		{"explain without analyze only plans", sqlstmt.Postgres, "EXPLAIN DELETE FROM users", false},
+		{"data modifying cte", sqlstmt.Postgres, "WITH gone AS (DELETE FROM users RETURNING *) SELECT * FROM gone", true},
+		{"replace function in a cte query", sqlstmt.Postgres, "WITH t AS (SELECT 'a' AS v) SELECT replace(v, 'a', 'b') FROM t", false},
+		{"mysql executable comment holds a statement", sqlstmt.MySQL, "SELECT 1 /*!50000 ; DELETE FROM users */", true},
+		{"ordinary comment holds a statement", sqlstmt.MySQL, "SELECT 1 /* ; DELETE FROM users */", false},
+		{"create unlogged table", sqlstmt.Postgres, "CREATE UNLOGGED TABLE t (id int)", true},
+		{"create sequence", sqlstmt.Postgres, "CREATE SEQUENCE s", true},
+		{"create temporary table", sqlstmt.Postgres, "CREATE TEMPORARY TABLE t (id int)", false},
+		{"create temp sequence is still a create", sqlstmt.Postgres, "CREATE TEMP SEQUENCE s", true},
+		{"sql server bracket name", sqlstmt.SQLServer, "SELECT [delete] FROM t", false},
+		{"column named like a keyword prefix", sqlstmt.Postgres, "SELECT updated_at, deleted FROM t", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsQueryMutationIn(tt.dialect, tt.query); got != tt.expected {
+				t.Errorf("IsQueryMutationIn(%s, %q) = %v, want %v", tt.dialect, tt.query, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestValidateQueryForReadOnlyInRefusesAScript(t *testing.T) {
+	if err := ValidateQueryForReadOnlyIn(sqlstmt.Postgres, "SELECT 1; DELETE FROM users"); err == nil {
+		t.Error("a script with a DELETE passed the read-only check")
+	}
+	if err := ValidateQueryForReadOnlyIn(sqlstmt.Postgres, "SELECT 1; SELECT 2"); err != nil {
+		t.Errorf("a script of selects was refused: %v", err)
 	}
 }

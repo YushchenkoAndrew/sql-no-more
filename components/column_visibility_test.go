@@ -23,6 +23,7 @@ func TestColumnVisibilityTableIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	screen.SetSize(100, 24)
+	retireSessionApp()
 	App.SetScreen(screen)
 
 	table := newRecordsFetchTestTable(&pendingForeignKeyDriver{})

@@ -1,10 +1,7 @@
 package components
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 	"unicode"
 
@@ -96,28 +93,17 @@ func NewJSONViewer(pages *tview.Pages) *JSONViewer {
 	return jsonViewer
 }
 
-// Show shows one row, or one cell, as JSON.
-func (v *JSONViewer) Show(rowData map[string]string, focus tview.Primitive) {
-	v.ShowRows([]map[string]string{rowData}, focus)
-}
-
-// ShowRows shows the rows, or the cells, as JSON: one row as an object and
+// ShowRecords shows the rows, or the cells, as JSON: one row as an object and
 // several as a list of objects.
-func (v *JSONViewer) ShowRows(rows []map[string]string, focus tview.Primitive) {
+func (v *JSONViewer) ShowRecords(rows []jsonRecord, focus tview.Primitive) {
 	usage.Feature(telemetry.JSONViewer)
 	v.primitiveToFocus = focus
 
-	text, err := formatJSONRows(rows)
-	if err != nil {
-		v.raw = ""
-		v.tree = nil
-		v.TextView.SetText(escapeText(fmt.Sprintf("Error: %v", err)))
-	} else {
-		v.raw = text
-		v.tree = newJSONTree(jsonData(rows))
-		v.renderTree()
-		v.TextView.ScrollToBeginning()
-	}
+	v.tree = newJSONTreeOf(jsonRoot(rows))
+	v.raw = v.tree.fullText()
+
+	v.renderTree()
+	v.TextView.ScrollToBeginning()
 
 	v.rows = len(rows)
 	v.status = ""
@@ -161,100 +147,6 @@ func (v *JSONViewer) toggleFold() bool {
 	v.updateTitle()
 
 	return true
-}
-
-// formatJSONRows makes the text of the viewer. The text of a cell that is JSON
-// becomes part of the document, any other text stays a string.
-func formatJSONRows(rows []map[string]string) (string, error) {
-	data := jsonData(rows)
-
-	var buffer bytes.Buffer
-
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-
-	if err := encoder.Encode(data); err != nil {
-		return "", err
-	}
-
-	return strings.TrimRight(buffer.String(), "\n"), nil
-}
-
-// jsonData is what the viewer shows: one row as an object, several as a list.
-func jsonData(rows []map[string]string) any {
-	var data any
-
-	switch len(rows) {
-	case 0:
-		data = map[string]any{}
-	case 1:
-		data = jsonRow(rows[0])
-
-		// For single cell view, show the JSON content directly without
-		// wrapping it under the column name, which would add incorrect extra
-		// nesting.
-		if row := data.(map[string]any); len(row) == 1 {
-			for _, value := range row {
-				if _, isString := value.(string); !isString {
-					data = value
-				}
-			}
-		}
-	default:
-		// Several rows make a list. A row of one cell is just the value.
-		list := make([]any, 0, len(rows))
-
-		for _, row := range rows {
-			parsed := jsonRow(row)
-
-			if len(parsed) == 1 {
-				for _, value := range parsed {
-					list = append(list, value)
-				}
-
-				continue
-			}
-
-			list = append(list, parsed)
-		}
-
-		data = list
-	}
-
-	return data
-}
-
-func jsonRow(row map[string]string) map[string]any {
-	parsed := make(map[string]any, len(row))
-
-	for key, value := range row {
-		if data, ok := parseJSONText(value); ok {
-			parsed[key] = data
-		} else {
-			parsed[key] = value
-		}
-	}
-
-	return parsed
-}
-
-// parseJSONText reads text that is JSON. The numbers stay as they were written,
-// so a big number or a price is not changed on the way.
-func parseJSONText(text string) (any, bool) {
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber()
-
-	var data any
-	if err := decoder.Decode(&data); err != nil {
-		return nil, false
-	}
-
-	if _, err := decoder.Token(); err != io.EOF {
-		return nil, false
-	}
-
-	return data, true
 }
 
 // copy puts the JSON on the clipboard. When there is no clipboard tool the

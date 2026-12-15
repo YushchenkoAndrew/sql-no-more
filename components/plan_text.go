@@ -26,19 +26,7 @@ func explainQuery(query, provider string) (string, bool) {
 		return query, true
 	}
 
-	reads := false
-	switch tokens[0] {
-	case "select", "values", "table":
-		reads = true
-	case "with":
-		reads = true
-		for _, token := range tokens {
-			switch token {
-			case "insert", "update", "delete", "merge":
-				reads = false
-			}
-		}
-	}
+	reads := statementReads(tokens)
 
 	switch provider {
 	case drivers.DriverPostgres:
@@ -124,4 +112,29 @@ func sqlitePlanDepths(rows [][]string) []int {
 	}
 
 	return depths
+}
+
+// statementReads says whether a statement, given as its routing tokens, only reads:
+// a SELECT, VALUES or TABLE, or a WITH that has no writing statement in it. Only
+// such a statement may be run by EXPLAIN ANALYZE.
+func statementReads(tokens []string) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+
+	switch tokens[0] {
+	case "select", "values", "table":
+		return true
+	case "with":
+		for _, token := range tokens {
+			switch token {
+			case "insert", "update", "delete", "merge":
+				return false
+			}
+		}
+
+		return true
+	}
+
+	return false
 }

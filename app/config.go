@@ -11,6 +11,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/jorgerojas26/lazysql/drivers"
+	"github.com/jorgerojas26/lazysql/internal/projectcfg"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -24,27 +25,45 @@ type Config struct {
 	Keymaps         models.KeymapConfig                       `toml:"keymap"`
 	Theme           *ThemeConfig                              `toml:"theme,omitempty"`
 	HiddenColumns   map[string]map[string]map[string][]string `toml:"hidden_columns,omitempty"`
+
+	// ProjectConnection and ProjectUI are the [connection] and [ui] tables of
+	// a project file, as they are written (see internal/projectcfg, which
+	// checks them). They are read here, with the rest, so a project file is
+	// the same kind of file as the others.
+	ProjectConnection map[string]any `toml:"connection,omitempty"`
+	ProjectUI         map[string]any `toml:"ui,omitempty"`
+
+	// Project is what those tables say, checked. ProjectFile is the file that
+	// has the [connection]. Both are runtime state.
+	Project     *projectcfg.Project `toml:"-"`
+	ProjectFile string              `toml:"-"`
 }
 
 func defaultConfig() *Config {
 	return &Config{
 		AppConfig: &models.AppConfig{
-			DefaultPageSize:              300,
-			SidebarOverlay:               false,
-			MaxQueryHistoryPerConnection: 100,
-			TreeWidth:                    30,
-			MaxCellWidth:                 models.DefaultMaxCellWidth,
-			JSONViewerWordWrap:           true,
-			TreeFilter:                   true,
-			EnterOpensJSONViewer:         false,
-			EnterRunsQuery:               true,
-			ConfirmOnQuit:                false, // the option is no longer read: q quits at once
-			MaxOpenConnections:           models.DefaultMaxOpenConnections,
-			MaxIdleConnections:           models.DefaultMaxIdleConnections,
-			ExactCountThreshold:          models.DefaultExactCountThreshold,
-			ExactCountTimeoutMS:          models.DefaultExactCountTimeoutMS,
-			MaxQueryRows:                 models.DefaultMaxQueryRows,
-			SchemaBulkLoadThreshold:      models.DefaultSchemaBulkLoadThreshold,
+			DefaultPageSize:               300,
+			SidebarOverlay:                false,
+			MaxQueryHistoryPerConnection:  100,
+			TreeWidth:                     30,
+			MaxCellWidth:                  models.DefaultMaxCellWidth,
+			JSONViewerWordWrap:            true,
+			TreeFilter:                    true,
+			EnterOpensJSONViewer:          false,
+			EnterRunsQuery:                true,
+			ConfirmOnQuit:                 false, // the option is no longer read: q quits at once
+			MaxOpenConnections:            models.DefaultMaxOpenConnections,
+			MaxIdleConnections:            models.DefaultMaxIdleConnections,
+			ExactCountThreshold:           models.DefaultExactCountThreshold,
+			ExactCountTimeoutMS:           models.DefaultExactCountTimeoutMS,
+			MaxQueryRows:                  models.DefaultMaxQueryRows,
+			MaxResultMemoryMB:             models.DefaultMaxResultMemoryMB,
+			QueryParameters:               true,
+			SnapshotMemoryMB:              models.DefaultSnapshotMemoryMB,
+			SnapshotsPerTab:               models.DefaultSnapshotsPerTab,
+			SchemaBulkLoadThreshold:       models.DefaultSchemaBulkLoadThreshold,
+			TransactionIdleWarningSeconds: models.DefaultTransactionIdleWarningSeconds,
+			WriteProtection:               "standard",
 		},
 	}
 }
@@ -73,8 +92,14 @@ func DefaultConfigFile() (string, error) {
 	return filepath.Join(configDir, "lazysql", "config.toml"), nil
 }
 
-// FindLocalConfig walks up from CWD to find a `.lazysql.toml` file.
-// It stops at the git repository root (`.git` directory/file).
+// LocalConfigNames are the names of a project config file, in the order they
+// are looked for in a directory.
+var LocalConfigNames = []string{".sql-no-more.toml", ".lazysql.toml"}
+
+// FindLocalConfig walks up from CWD to find a project config file
+// (`.sql-no-more.toml`, or `.lazysql.toml`). The nearest directory wins, and
+// in a directory the first of LocalConfigNames. It stops at the git repository
+// root (`.git` directory/file).
 func FindLocalConfig() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -82,10 +107,12 @@ func FindLocalConfig() (string, error) {
 	}
 
 	for {
-		// Check for .lazysql.toml in current directory
-		configPath := filepath.Join(dir, ".lazysql.toml")
-		if _, err := os.Stat(configPath); err == nil {
-			return configPath, nil
+		// Check for a project config file in the current directory
+		for _, name := range LocalConfigNames {
+			configPath := filepath.Join(dir, name)
+			if info, err := os.Stat(configPath); err == nil && !info.IsDir() {
+				return configPath, nil
+			}
 		}
 
 		// Check if we've reached the git repo root (.git file or directory).
@@ -106,7 +133,7 @@ func FindLocalConfig() (string, error) {
 }
 
 // mergeMaps recursively merges local map into global map.
-// Nested maps are merged recursively, arrays are appended, scalar values are overridden by local.
+// Nested maps are merged recursively; arrays and scalar values are replaced by local.
 func mergeMaps(global, local map[string]any) map[string]any {
 	result := make(map[string]any, len(global))
 	for k, v := range global {
@@ -137,7 +164,28 @@ func mergeValues(globalVal, localVal any) any {
 	return localVal
 }
 
+// LoadOptions says which files are read.
+type LoadOptions struct {
+	// File is the config file of the user.
+	File string
+	// Explicit says that File was named on the command line. It is then the
+	// only file that is read: no project file is looked for, and it is an
+	// error when it is missing or wrong.
+	Explicit bool
+	// NoLocal turns off the search for a project file.
+	NoLocal bool
+}
+
+// LoadConfig reads the config file of the user, and the project file that is
+// found from the current directory.
 func LoadConfig(configFile string) error {
+	return LoadConfigWith(LoadOptions{File: configFile})
+}
+
+// LoadConfigWith reads the files that options say, and applies them.
+func LoadConfigWith(options LoadOptions) error {
+	configFile := options.File
+
 	if App.config == nil {
 		App.config = defaultConfig()
 	}
@@ -147,7 +195,11 @@ func LoadConfig(configFile string) error {
 
 	// Load global config
 	file, err := os.ReadFile(configFile)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && (!os.IsNotExist(err) || options.Explicit) {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("config file %q does not exist", configFile)
+		}
+
 		return err
 	}
 
@@ -159,9 +211,14 @@ func LoadConfig(configFile string) error {
 	}
 
 	// Load local config if it exists
-	localConfigPath, err := FindLocalConfig()
-	if err != nil {
-		return err
+	localConfigPath := ""
+	if !options.Explicit && !options.NoLocal {
+		var findErr error
+
+		localConfigPath, findErr = FindLocalConfig()
+		if findErr != nil {
+			return findErr
+		}
 	}
 
 	mergedMap := globalMap
@@ -195,8 +252,30 @@ func LoadConfig(configFile string) error {
 		return err
 	}
 
+	project, err := projectcfg.FromTables(App.config.ProjectConnection, App.config.ProjectUI)
+	if err != nil {
+		return fmt.Errorf("invalid project config: %w", err)
+	}
+
+	App.config.Project = project
+	App.config.ProjectFile = ""
+
+	if project.Connection != nil {
+		App.config.ProjectFile = projectFileOf(options, localConfigPath)
+	}
+
+	if project.UI.MaxQueryRows != nil {
+		App.config.AppConfig.MaxQueryRows = *project.UI.MaxQueryRows
+	}
+
 	if App.config.AppConfig.MaxQueryRows < 0 {
 		return fmt.Errorf("invalid application max_query_rows: must be non-negative")
+	}
+	if App.config.AppConfig.SnapshotMemoryMB < 0 || App.config.AppConfig.SnapshotsPerTab < 0 {
+		return fmt.Errorf("invalid application snapshot_memory_mb or snapshots_per_tab: must be positive (0 is the default of %d MB and %d)", models.DefaultSnapshotMemoryMB, models.DefaultSnapshotsPerTab)
+	}
+	if App.config.AppConfig.MaxResultMemoryMB < 0 {
+		return fmt.Errorf("invalid application max_result_memory_mb: must be positive (0 is the default of %d)", models.DefaultMaxResultMemoryMB)
 	}
 	if App.config.AppConfig.SchemaBulkLoadThreshold < 0 {
 		return fmt.Errorf("invalid application schema_bulk_load_threshold: must be non-negative")
@@ -224,11 +303,74 @@ func LoadConfig(configFile string) error {
 	if App.config.Theme != nil {
 		themeConfig = *App.config.Theme
 	}
+
+	// [ui] theme is the choice of the project: it is stronger than [theme].
+	if project.UI.Theme != "" {
+		themeConfig.Preset = project.UI.Theme
+	}
+
 	if err := ApplyTheme(themeConfig); err != nil {
+		if project.UI.Theme != "" {
+			return fmt.Errorf("[ui] theme: %w", err)
+		}
+
 		return err
 	}
 
 	return nil
+}
+
+// projectFileOf says which file has the [connection]: the project file, or the
+// file that was named, or the config of the user.
+func projectFileOf(options LoadOptions, localConfigPath string) string {
+	if localConfigPath != "" {
+		if table, err := readConfigTable(localConfigPath); err == nil {
+			if _, has := table["connection"]; has {
+				return localConfigPath
+			}
+		}
+	}
+
+	return options.File
+}
+
+// UseThemePreset makes the preset the theme of this run. It is what --theme
+// does: the colors and the transparency of the config stay, the preset is the
+// one asked for, and nothing is written to a file. It must run before any
+// component is made.
+func UseThemePreset(preset string) error {
+	themeConfig := App.ThemeConfig()
+	themeConfig.Preset = preset
+
+	if err := ApplyTheme(themeConfig); err != nil {
+		return fmt.Errorf("--theme: %w", err)
+	}
+
+	return nil
+}
+
+// ProjectPasswordWarning says, when the [connection] of a config file has a
+// password written in it, why that is not a good place for it. It is "" when
+// there is none, or when the password is an ${env:NAME} of the environment.
+func (c *Config) ProjectPasswordWarning() string {
+	if !c.Project.HasPassword() || c.ProjectFile == "" {
+		return ""
+	}
+
+	if data, err := os.ReadFile(c.ProjectFile); err == nil {
+		if raw, found := rawConnectionPassword(data); found && strings.Contains(raw, "${env:") {
+			return ""
+		}
+	}
+
+	warning := fmt.Sprintf("warning: %s has a password in clear text. Do not commit this file: add it to .gitignore, "+
+		"or write password = \"${env:YOUR_VARIABLE}\" and keep the password in the environment", c.ProjectFile)
+
+	if info, err := os.Stat(c.ProjectFile); err == nil && info.Mode().Perm()&0o077 != 0 {
+		warning += fmt.Sprintf(" (the file is readable by other users: chmod 600 %s)", c.ProjectFile)
+	}
+
+	return warning
 }
 
 // expandEnvVars expands environment variables in the format ${env:VAR_NAME}.
@@ -570,4 +712,28 @@ func parseConfigURL(conn *models.Connection) string {
 		conn.DBName,
 		conn.URLParams,
 	)
+}
+
+// rawConnectionPassword is the text that the password of the [connection]
+// table has in the file, before any ${env:NAME} is replaced. It reads lines, not
+// TOML: it is for deciding what to warn about, not for reading the value.
+func rawConnectionPassword(data []byte) (string, bool) {
+	inConnection := false
+
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+
+		switch {
+		case strings.HasPrefix(line, "["):
+			header, _, _ := strings.Cut(line, "#")
+			inConnection = strings.TrimSpace(header) == "[connection]"
+		case inConnection && strings.HasPrefix(line, "password"):
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "password"))
+			if value, ok := strings.CutPrefix(rest, "="); ok {
+				return strings.TrimSpace(value), true
+			}
+		}
+	}
+
+	return "", false
 }

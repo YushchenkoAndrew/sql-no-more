@@ -6,7 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 )
 
 // CSVWriter supports streaming CSV writing with atomic file creation.
@@ -58,7 +59,7 @@ func (w *CSVWriter) WriteRecords(records [][]string, includeHeader bool) error {
 	if len(records) == 0 {
 		return nil
 	}
-	return w.writeBatch(records[0], records[1:], includeHeader, true)
+	return w.writeBatch(records[0], records[1:], includeHeader)
 }
 
 // WriteBatch writes one streamed batch to CSV. columns is the header returned
@@ -66,10 +67,13 @@ func (w *CSVWriter) WriteRecords(records [][]string, includeHeader bool) error {
 // from WriteRecords lets query exports write each driver batch directly without
 // assembling a complete result in memory.
 func (w *CSVWriter) WriteBatch(columns []string, rows [][]string, includeHeader bool) error {
-	return w.writeBatch(columns, rows, includeHeader, false)
+	return w.writeBatch(columns, rows, includeHeader)
 }
 
-func (w *CSVWriter) writeBatch(columns []string, rows [][]string, includeHeader, cleanMarkers bool) error {
+// Cells are written as CleanCellValue says: markers for NULL, empty and DEFAULT
+// are nothing and text that looks like a marker is written as it was. The
+// header holds names of columns and is written as it is.
+func (w *CSVWriter) writeBatch(columns []string, rows [][]string, includeHeader bool) error {
 	if w.done {
 		return errCSVWriterClosed
 	}
@@ -111,7 +115,7 @@ func (w *CSVWriter) writeBatch(columns []string, rows [][]string, includeHeader,
 		}
 	}
 	for _, record := range rows {
-		if err := writeRow(record, cleanMarkers); err != nil {
+		if err := writeRow(record, true); err != nil {
 			return err
 		}
 		w.rowCount++
@@ -172,13 +176,8 @@ func (w *CSVWriter) RowCount() int {
 	return w.rowCount
 }
 
-// CleanCellValue removes special markers from cell values (NULL&, EMPTY&, DEFAULT&)
+// CleanCellValue is what a cell is in a file: a marker (NULL&, EMPTY&, DEFAULT&)
+// is nothing, and text that looks like a marker is written as it was.
 func CleanCellValue(value string) string {
-	if cleaned, found := strings.CutSuffix(value, "&"); found {
-		switch cleaned {
-		case "NULL", "EMPTY", "DEFAULT":
-			return ""
-		}
-	}
-	return value
+	return cellmark.Plain(value)
 }

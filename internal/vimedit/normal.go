@@ -1,6 +1,9 @@
 package vimedit
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // pending collects the keys of a command that is not complete yet.
 type pending struct {
@@ -491,6 +494,14 @@ func (e *Editor) command(r rune, count int, hasCount bool) {
 	line := e.line(e.cur.Row)
 
 	switch r {
+	case ':':
+		// A count starts the range with that many lines from the cursor.
+		prefill := ""
+		if hasCount && count > 1 {
+			prefill = ".,.+" + strconv.Itoa(count-1)
+		}
+
+		e.openCommandLine(prefill)
 	case 'i':
 		e.enterInsert()
 	case 'a':

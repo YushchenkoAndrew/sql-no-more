@@ -27,6 +27,9 @@ func TestWhichKeyHints(t *testing.T) {
 		{"ca", "ca  Change around…", "w W"},
 		{"dg", "dg  Delete…", "g"},
 		{"gUi", "gUi  Uppercase inside…", "w W"},
+		{"q", "q  record a macro…", "a-z 0-9"},
+		{"@", "@  play a macro…", "a-z 0-9"},
+		{"3@", "@  play a macro…", "a-z 0-9"},
 		{"zz", "", ""},
 	}
 

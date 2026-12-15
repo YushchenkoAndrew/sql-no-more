@@ -31,6 +31,11 @@ func NewConnectionForm(connectionPages *models.ConnectionPages) *ConnectionForm 
 	addForm.AddInputField("URL", "", 0, nil, nil)
 	addForm.AddCheckbox("Read-Only", false, nil)
 	addForm.AddCheckbox("Show all databases in this instance", false, nil)
+	addForm.AddInputField("Environment", "", 0, nil, nil)
+	if environment, ok := addForm.GetFormItem(4).(*tview.InputField); ok {
+		environment.SetPlaceholder("development, testing, staging, production or a label")
+		environment.SetPlaceholderTextColor(app.Styles.TertiaryTextColor)
+	}
 
 	buttonsWrapper := tview.NewFlex().SetDirection(tview.FlexColumn)
 
@@ -124,6 +129,8 @@ func (form *ConnectionForm) inputCapture(connectionPages *models.ConnectionPages
 				DBName:   DBName,
 				URL:      connectionString,
 				ReadOnly: readOnly,
+
+				Environment: strings.TrimSpace(form.GetFormItem(4).(*tview.InputField).GetText()),
 			}
 
 			switch form.Action {
@@ -151,6 +158,7 @@ func (form *ConnectionForm) inputCapture(connectionPages *models.ConnectionPages
 						updated.DBName = parsedDatabaseData.DBName
 						updated.URL = parsedDatabaseData.URL
 						updated.ReadOnly = parsedDatabaseData.ReadOnly
+						updated.Environment = parsedDatabaseData.Environment
 						newDatabases[i] = updated
 					} else {
 						newDatabases[i] = database
@@ -230,6 +238,7 @@ func (form *ConnectionForm) SetConnectionData(conn models.Connection) {
 	form.GetFormItem(1).(*tview.InputField).SetText(conn.URL)
 	form.GetFormItem(2).(*tview.Checkbox).SetChecked(conn.ReadOnly)
 	form.GetFormItem(3).(*tview.Checkbox).SetChecked(showAllDatabasesChecked(conn))
+	form.GetFormItem(4).(*tview.InputField).SetText(conn.Environment)
 }
 
 // showAllDatabasesChecked infers whether the "show all databases" checkbox

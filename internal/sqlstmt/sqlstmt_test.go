@@ -26,7 +26,7 @@ func TestText(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, pos := Text(tt.text, tt.cursor)
+			got, pos := Text(Generic, tt.text, tt.cursor)
 			if got != tt.want || pos != tt.pos {
 				t.Errorf("Text(%q, %d) = (%q, %d), want (%q, %d)", tt.text, tt.cursor, got, pos, tt.want, tt.pos)
 			}
@@ -38,7 +38,7 @@ func TestBoundsCoverTheWholeText(t *testing.T) {
 	text := "a; b;; 'c;d'; e"
 	prev := 0
 	for cursor := 0; cursor <= len(text); cursor++ {
-		start, end := Bounds(text, cursor)
+		start, end := Bounds(Generic, text, cursor)
 		if start < 0 || end > len(text) || start > end {
 			t.Fatalf("cursor %d: bad bounds %d..%d", cursor, start, end)
 		}

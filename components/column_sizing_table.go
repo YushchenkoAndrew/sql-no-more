@@ -72,7 +72,22 @@ func (table *ResultsTable) widenColumns(columns []int, rows int) {
 // They come after the rows when the metadata is slower, and then they can only
 // make a column wider.
 func (table *ResultsTable) applyColumnTypes() {
-	if table.sizer == nil || table.Editor != nil || table.state == nil {
+	if table.sizer == nil || table.state == nil {
+		return
+	}
+
+	// What the driver said about the columns of this result is better than
+	// what the metadata of a table says by name: it is about these columns, a
+	// query that joins two tables included.
+	if types := sizerTypesFor(columnInfoFor(table.state.columnInfo, table.sizer.names)); types != nil {
+		if grown := table.sizer.setTypesByPosition(types); len(grown) > 0 {
+			table.widenColumns(grown, table.GetRowCount())
+		}
+
+		return
+	}
+
+	if table.Editor != nil {
 		return
 	}
 

@@ -116,6 +116,80 @@ const (
 	ScrollLeft
 	ScrollRight
 	DuplicateTab
+
+	// Inspector
+	OpenInspector
+	InspectorNextRow
+	InspectorPrevRow
+	InspectorSwitchPane
+	InspectorToggleRaw
+	InspectorToggleTree
+	InspectorFold
+	InspectorCopyDisplay
+	InspectorCopySQL
+	InspectorCopyPath
+	InspectorCopyPostgresPath
+
+	// Jump Trail: back to where a Foreign Key Jump was made from, and forward again.
+	JumpBack
+	JumpForward
+
+	// Plan: the plan of a query as a tree.
+	OpenPlan
+	PlanFold
+	PlanCompare
+	PlanCopyNode
+	ParamNext
+	ParamPrev
+	ParamKind
+	ParamNull
+	ParamRun
+	SnapshotTake
+	SnapshotCompare
+	DiffKey
+	DiffMode
+	DiffOlder
+	DiffNewer
+	DiffRestore
+	DiffDrop
+	DiffPick
+	DiffApply
+
+	// Transaction workspace: one open transaction of an editor tab, on a
+	// connection of its own.
+	OpenTransaction
+	TxBegin
+	TxCommit
+	TxRollback
+
+	// Object palette: tables and views by name, with the recent and favorite ones first.
+	OpenObjects
+	ObjectOpen
+	ObjectQuery
+	ObjectPin
+	ObjectForget
+
+	// Write guard: the question asked before a statement that changes something.
+	GuardRun
+	GuardCancel
+
+	// Foreign key peek: the row that a foreign key points to, in a small window.
+	PeekGo
+	PeekClose
+
+	// Column profile: what a column of the result holds.
+	OpenProfile
+	ProfileClose
+	ProfileAskTable
+
+	// NewEditor opens a new SQL editor tab with a buffer of its own.
+	NewEditor
+
+	// The second key of a yank (y): the cell value, the rows as text, or the picker.
+	YankCell
+	YankRows
+	YankChoose
+	YankCancel
 )
 
 func (c Command) String() string {
@@ -312,6 +386,112 @@ func (c Command) String() string {
 		return "ScrollRight"
 	case DuplicateTab:
 		return "DuplicateTab"
+	case OpenInspector:
+		return "OpenInspector"
+	case InspectorNextRow:
+		return "InspectorNextRow"
+	case InspectorPrevRow:
+		return "InspectorPrevRow"
+	case InspectorSwitchPane:
+		return "InspectorSwitchPane"
+	case InspectorToggleRaw:
+		return "InspectorToggleRaw"
+	case InspectorToggleTree:
+		return "InspectorToggleTree"
+	case InspectorFold:
+		return "InspectorFold"
+	case InspectorCopyDisplay:
+		return "InspectorCopyDisplay"
+	case InspectorCopySQL:
+		return "InspectorCopySQL"
+	case InspectorCopyPath:
+		return "InspectorCopyPath"
+	case InspectorCopyPostgresPath:
+		return "InspectorCopyPostgresPath"
+	case JumpBack:
+		return "JumpBack"
+	case JumpForward:
+		return "JumpForward"
+	case OpenPlan:
+		return "OpenPlan"
+	case PlanFold:
+		return "PlanFold"
+	case PlanCompare:
+		return "PlanCompare"
+	case PlanCopyNode:
+		return "PlanCopyNode"
+	case ParamNext:
+		return "ParamNext"
+	case ParamPrev:
+		return "ParamPrev"
+	case ParamKind:
+		return "ParamKind"
+	case ParamNull:
+		return "ParamNull"
+	case ParamRun:
+		return "ParamRun"
+	case SnapshotTake:
+		return "SnapshotTake"
+	case SnapshotCompare:
+		return "SnapshotCompare"
+	case DiffKey:
+		return "DiffKey"
+	case DiffMode:
+		return "DiffMode"
+	case DiffOlder:
+		return "DiffOlder"
+	case DiffNewer:
+		return "DiffNewer"
+	case DiffRestore:
+		return "DiffRestore"
+	case DiffDrop:
+		return "DiffDrop"
+	case DiffPick:
+		return "DiffPick"
+	case DiffApply:
+		return "DiffApply"
+	case OpenTransaction:
+		return "OpenTransaction"
+	case TxBegin:
+		return "TxBegin"
+	case TxCommit:
+		return "TxCommit"
+	case TxRollback:
+		return "TxRollback"
+	case OpenObjects:
+		return "OpenObjects"
+	case ObjectOpen:
+		return "ObjectOpen"
+	case ObjectQuery:
+		return "ObjectQuery"
+	case ObjectPin:
+		return "ObjectPin"
+	case ObjectForget:
+		return "ObjectForget"
+	case GuardRun:
+		return "GuardRun"
+	case GuardCancel:
+		return "GuardCancel"
+	case PeekGo:
+		return "PeekGo"
+	case PeekClose:
+		return "PeekClose"
+	case OpenProfile:
+		return "OpenProfile"
+	case ProfileClose:
+		return "ProfileClose"
+	case ProfileAskTable:
+		return "ProfileAskTable"
+	case NewEditor:
+		return "NewEditor"
+	case YankCell:
+		return "YankCell"
+	case YankRows:
+		return "YankRows"
+	case YankChoose:
+		return "YankChoose"
+	case YankCancel:
+		return "YankCancel"
 	}
 
 	return "Unknown"

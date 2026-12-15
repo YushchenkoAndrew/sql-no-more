@@ -196,6 +196,7 @@ func (status *HelpStatus) SetStatusOnTree() {
 		{label: "Results", cmd: commands.FocusResults},
 		{label: "Zoom", cmd: commands.ZoomPane},
 		{label: "Search", cmd: commands.SearchGlobal},
+		{label: "Go to", cmd: commands.OpenObjects},
 		{label: "Keybindings", cmd: commands.HelpPopup},
 		{label: "Quit", cmd: commands.Quit},
 	}, app.TreeGroup, app.HomeGroup, app.GlobalGroup)
@@ -208,6 +209,8 @@ func (status *HelpStatus) SetStatusOnEditorView() {
 		{label: "Analyze", cmd: commands.Analyze},
 		{label: "Comment", key: "<Ctrl-/>"},
 		{label: "History", cmd: commands.ToggleQueryHistory},
+		{label: "Go to table", cmd: commands.OpenObjects},
+		{label: "Transaction", cmd: commands.OpenTransaction},
 		{label: "Normal mode", key: "<Esc>"},
 		{label: "Tabs", key: "[ ]"},
 		{label: "Close tab", key: "<Ctrl-W>"},
@@ -217,6 +220,16 @@ func (status *HelpStatus) SetStatusOnEditorView() {
 	}, app.EditorGroup, app.HomeGroup, app.GlobalGroup)
 }
 
+// SetStatusOnYank shows what can follow the y of a copy.
+func (status *HelpStatus) SetStatusOnYank() {
+	status.UpdateText([]hint{
+		{label: "Cell value", cmd: commands.YankCell},
+		{label: "Row as text", cmd: commands.YankRows},
+		{label: "Format", cmd: commands.YankChoose},
+		{label: "Cancel", cmd: commands.YankCancel},
+	}, app.YankGroup)
+}
+
 func (status *HelpStatus) SetStatusOnTableView() {
 	status.UpdateText([]hint{
 		{label: "Search", cmd: commands.Search},
@@ -224,6 +237,8 @@ func (status *HelpStatus) SetStatusOnTableView() {
 		{label: "UPDATE", cmd: commands.UpdateQuery},
 		{label: "DELETE", cmd: commands.DeleteQuery},
 		{label: "Analyze", cmd: commands.Analyze},
+		{label: "Plan", cmd: commands.OpenPlan},
+		{label: "Compare", cmd: commands.SnapshotCompare},
 		{label: "Preview", cmd: commands.PreviewData},
 		{label: "Mark row", cmd: commands.RowSelect},
 		{label: "Rows", cmd: commands.RowRange},

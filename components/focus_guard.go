@@ -75,7 +75,7 @@ func homeAllowsWhileTyping(kind focusKind, command commands.Command, event *tcel
 	inEditor = inEditor && kind == focusEditor
 
 	switch command {
-	case commands.Save, commands.SwitchToEditorView, commands.SearchGlobal, commands.ToggleQueryHistory, commands.ZoomPane:
+	case commands.Save, commands.SwitchToEditorView, commands.NewEditor, commands.SearchGlobal, commands.ToggleQueryHistory, commands.OpenTransaction, commands.OpenObjects, commands.ZoomPane:
 	case commands.MoveLeft:
 		// Pane navigation from the editor works in every mode with keys that
 		// are not text. Ctrl-K, Ctrl-L and Ctrl-J stay with the editor: Ctrl-K

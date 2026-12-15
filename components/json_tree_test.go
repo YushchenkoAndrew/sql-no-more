@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/jorgerojas26/lazysql/internal/inspector"
 )
 
 func decodeJSON(t *testing.T, text string) any {
@@ -95,5 +97,62 @@ func TestJSONTreeKeepsNumbersAndText(t *testing.T) {
 		if !strings.Contains(tree.plain(), want) {
 			t.Errorf("missing %q in\n%s", want, tree.plain())
 		}
+	}
+}
+
+func TestJSONLinePathsLeadBackToTheDocument(t *testing.T) {
+	node, err := parseJSONDocument(`{"a":[1,{"b c":null,"d":[true]}],"e":"x"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tree := newJSONTreeOf(node)
+
+	got := map[string]string{}
+
+	for _, line := range tree.lines {
+		if line.node != nil && !line.node.isContainer() {
+			got[line.text()] = inspector.JSONPath(line.node.path())
+		}
+	}
+
+	want := map[string]string{
+		"    1,":               "$.a[0]",
+		"      \"b c\": null,": "$.a[1][\"b c\"]",
+		"        true":         "$.a[1].d[0]",
+		"  \"e\": \"x\"":       "$.e",
+	}
+
+	for text, path := range want {
+		if got[text] != path {
+			t.Errorf("line %q has the path %q, want %q (all: %v)", text, got[text], path, got)
+		}
+	}
+
+	if root := tree.lines[0].node.path(); len(root) != 0 || inspector.JSONPath(root) != "$" {
+		t.Errorf("the document is $: %v", root)
+	}
+
+	// the line that closes a container has the path of the container
+	last := tree.lines[len(tree.lines)-1]
+	if last.node != tree.root {
+		t.Errorf("the last line closes the document")
+	}
+}
+
+func TestJSONPathOfARowListGoesThroughTheRowIndex(t *testing.T) {
+	rows := []jsonRecord{rec("id", "1"), rec("id", "2")}
+	tree := newJSONTreeOf(jsonRoot(rows))
+
+	var paths []string
+
+	for _, line := range tree.lines {
+		if line.node != nil && !line.node.isContainer() {
+			paths = append(paths, inspector.JSONPath(line.node.path()))
+		}
+	}
+
+	if len(paths) != 2 || paths[0] != "$[0]" || paths[1] != "$[1]" {
+		t.Errorf("a row of one cell is just the value: %v", paths)
 	}
 }

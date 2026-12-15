@@ -55,6 +55,43 @@ type Home struct {
 	// zoomed is true while one window fills the screen (Ctrl-Z); zoomedTab is
 	// the editor tab that was split in two for it.
 	zoomed bool
+	// trail is the places the foreign key jumps went through (see jump_trail.go).
+	trail   *jumpTrail
+	trailMu sync.Mutex
+	// plans remembers the plans that were shown, to set the next one of a query
+	// against the one before.
+	plans planMemory
+
+	// snapshots are the snapshots of results that were kept, for each tab.
+	snapshots snapshotStore
+
+	// keeper is what is kept of the session of the connection (restore_session).
+	keeper sessionKeeper
+
+	// objectUse is what is kept of the tables and views that were opened, for the
+	// object palette (see object_open.go).
+	objectUse objectUse
+
+	// guard is how the connection is protected from a statement that changes
+	// something, and the tag it is marked with (see write_guard_table.go).
+	guard writeGuardSettings
+	// guardAsk puts a question to the person; nil is the question on the screen
+	// (showGuardView). It is a seam for tests.
+	guardAsk func(src guardSource)
+	// peekOpened is told of the window of a foreign key peek when it opens. It is
+	// a seam for tests.
+	peekOpened func(view *ForeignKeyPeekView)
+
+	// profileOpened is told of the window of a column profile when it opens (a test seam).
+	profileOpened func(view *ColumnProfileView)
+
+	// keepPreviousResults decides whether a new query keeps the result it replaces
+	// (a test seam; without it the option snapshot_previous_results decides).
+	keepPreviousResults func() bool
+
+	// typedValues are the values typed for the parameters of the queries run in
+	// this session, to start from when one is run again.
+	typedValues paramMemory
 	// zoomedLeft is true when the zoomed window is the tree.
 	zoomedLeft bool
 	zoomedTab  *Tab
@@ -98,6 +135,7 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 		ConnectionURL:        connection.URL,
 		ReadOnly:             connection.ReadOnly,
 		connInfo:             newConnectionInfo(connection, dbdriver.GetProvider()),
+		guard:                newWriteGuardSettings(connection, app.App.Config()),
 		metadataCache:        metadataCache,
 		schemaLoader:         schemaLoader,
 	}
@@ -135,13 +173,27 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 
 	go home.subscribeToTreeChanges()
 
+	home.startSessionKeeper()
+
 	leftWrapper.SetBorderColor(app.Styles.InverseTextColor)
 	leftWrapper.AddItem(tree.Wrapper, 0, 1, true)
 
-	if connection.ReadOnly {
-		leftWrapper.SetTitle(" [READ-ONLY] ")
-		leftWrapper.SetTitleColor(app.Styles.ReadOnlyColor)
+	if titles := guardTitles(connection.ReadOnly, home.guard.Env); titles.Left != "" {
+		leftWrapper.SetTitle(titles.Left)
+		leftWrapper.SetTitleColor(titles.LeftColor)
 		leftWrapper.SetBorder(true)
+
+		// Production is also written across the top of the main window, so that it
+		// is seen wherever the focus is.
+		if titles.Right != "" {
+			rightWrapper.SetTitle(titles.Right)
+			rightWrapper.SetTitleColor(titles.RightColor)
+			rightWrapper.SetTitleAlign(tview.AlignRight)
+		}
+	}
+
+	if home.guard.Note != "" {
+		logger.Info(home.guard.Note, nil)
 	}
 
 	rightWrapper.SetBorderColor(app.Styles.InverseTextColor)
@@ -311,6 +363,9 @@ func (home *Home) showTable(databaseName, tableName string) {
 	}
 	tabReference := fmt.Sprintf("%s.%s", databaseName, tableName)
 
+	// Counted for the object palette, wherever the table was asked for from.
+	home.noteObjectOpened(home.objectOf(databaseName, tableName, false))
+
 	tab := home.TabbedPane.GetTabByReference(tabReference)
 
 	var table *ResultsTable
@@ -370,12 +425,22 @@ func (home *Home) showTable(databaseName, tableName string) {
 // foreign keys) or it already carries a different filter. In that case the
 // table opens in a tab of its own.
 func (home *Home) ShowTableWithFilter(databaseName, tableName, where string) {
+	home.ShowTableWithFilterFrom(nil, databaseName, tableName, where)
+}
+
+// ShowTableWithFilterFrom is ShowTableWithFilter for a jump made from the table
+// origin: the place it was at is kept in the Jump Trail, so Ctrl-O comes back to
+// it. A nil origin is a plain open that the trail does not hear of.
+func (home *Home) ShowTableWithFilterFrom(origin *ResultsTable, databaseName, tableName, where string) {
 	if tableName == "" {
 		return
 	}
 
 	tabName := tableName
 	tabReference := fmt.Sprintf("%s.%s", databaseName, tableName)
+
+	go home.noteObjectOpened(home.objectOf(databaseName, tableName, false))
+
 	tab := home.TabbedPane.GetTabByReference(tabReference)
 
 	if tab != nil && !canReuseTabForFilter(tab, home.TabbedPane.GetCurrentTab(), where) {
@@ -399,6 +464,8 @@ func (home *Home) ShowTableWithFilter(databaseName, tableName, where string) {
 	if table.Filter != nil {
 		table.Filter.SetCurrentFilterUnsafe(where)
 	}
+
+	home.recordJump(origin, home.TabbedPane.GetTabByReference(tabReference))
 
 	table.FetchRecords(func() {
 		if !quitConfirmationVisible() {
@@ -536,10 +603,37 @@ func (home *Home) focusLeftWrapper() {
 	home.FocusedWrapper = focusedWrapperLeft
 }
 
+// closeCurrentTab closes the tab in front and gives the keyboard to what is left.
+// It reports that no tab is left, which leaves the keyboard with the tree.
+func (home *Home) closeCurrentTab(closing *Tab) (none bool) {
+	home.forgetTab(closing)
+	home.TabbedPane.RemoveCurrentTab()
+
+	if home.TabbedPane.GetLength() == 0 {
+		home.focusLeftWrapper()
+
+		return true
+	}
+
+	home.focusRightWrapper()
+
+	return false
+}
+
 func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	command := app.Keymaps.Group(app.TableGroup).Resolve(event)
 
 	switch command {
+	case commands.JumpBack, commands.JumpForward:
+		// Tab is the text of a field and the key of the editor, and Ctrl-O is
+		// the editor's: the Jump Trail is for the results.
+		if home.isTextEntryFocused() {
+			return event
+		}
+
+		home.stepTrail(command == commands.JumpBack)
+
+		return nil
 	case commands.TabPrev, commands.TabNext, commands.TabFirst, commands.TabLast, commands.TabClose,
 		commands.PagePrev, commands.PageNext, commands.DuplicateTab:
 		// These are printable keys: while text is typed they belong to the
@@ -583,15 +677,19 @@ func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKe
 			return nil
 		}
 	case commands.TabClose:
-		if home.TabbedPane.GetCurrentTab() != nil {
-			home.TabbedPane.RemoveCurrentTab()
-
-			if home.TabbedPane.GetLength() == 0 {
-				home.focusLeftWrapper()
+		if closing := home.TabbedPane.GetCurrentTab(); closing != nil {
+			// A tab with a transaction open is closed when the person has said yes.
+			if table, ok := closing.Content.(*ResultsTable); ok && home.confirmTabClose(table, func() {
+				if home.TabbedPane.GetCurrentTab() == closing {
+					home.closeCurrentTab(closing)
+				}
+			}) {
 				return nil
 			}
 
-			home.focusRightWrapper()
+			if home.closeCurrentTab(closing) {
+				return nil
+			}
 		}
 	case commands.PagePrev:
 		tab := home.TabbedPane.GetCurrentTab()
@@ -642,6 +740,13 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 	command := app.Keymaps.Group(app.HomeGroup).Resolve(event)
 	if command == commands.Noop {
 		return event
+	}
+
+	// Ctrl-L goes back to the editor in use, except in the tree, where it opens a
+	// new one (the tree keymap says so, so it can be changed there).
+	if home.FocusedWrapper == focusedWrapperLeft && command == commands.FocusEditor &&
+		app.Keymaps.Group(app.TreeGroup).Resolve(event) == commands.NewEditor {
+		command = commands.NewEditor
 	}
 
 	// Ctrl-/ opens the query history, except in the tree, where it shows the
@@ -706,12 +811,20 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 		}
 
 		home.createOrFocusEditorTab()
+	case commands.NewEditor:
+		home.openNewEditor()
+
+		// The key is taken: the editor that is in front now must not see it too.
+		return nil
 	case commands.FocusResults:
 		home.focusResults()
 	case commands.SwitchToConnectionsView:
 		mainPages.SwitchToPage(pageNameConnections)
 	case commands.Quit:
-		quit()
+		if !home.confirmQuit(quit) {
+			quit()
+		}
+
 		return nil
 	case commands.Save:
 		if home.ReadOnly {
@@ -742,6 +855,8 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 				home.refreshKnownRecordTables(changes)
 				home.Tree.ForceRemoveHighlight()
 			})
+
+			queryPreviewModal.Question = pendingChangesQuestion(home.guard.Env, len(home.ListOfDBChanges))
 
 			mainPages.AddPage(pageNameDMLPreview, queryPreviewModal, true, true)
 		}
@@ -774,6 +889,26 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 		}
 
 		home.QueryHistoryModal.queryHistoryComponent.LoadHistory(home.ConnectionIdentifier)
+		return nil
+	case commands.OpenObjects:
+		home.showObjects()
+
+		return nil
+	case commands.OpenTransaction:
+		// The panel closes itself with the key that opened it.
+		if _, open := app.App.GetFocus().(*TxView); open {
+			return event
+		}
+
+		switch {
+		case table == nil:
+			return event
+		case table.Editor == nil:
+			table.SetQueryStatus("Transactions belong to the SQL editor tabs: Ctrl-K goes to one")
+		default:
+			table.showTransactionPanel()
+		}
+
 		return nil
 	case commands.ZoomPane:
 		home.toggleZoom()
@@ -1208,6 +1343,24 @@ func (home *Home) newEditorTable() *ResultsTable {
 	}
 
 	return tableWithEditor
+}
+
+// openNewEditor opens an editor in a tab of its own, in front, with the focus.
+// It never reuses an editor: the others keep their text, results and place.
+// From the tree, a table or a view that is selected becomes a SELECT in it.
+func (home *Home) openNewEditor() *ResultsTable {
+	name, query := "", ""
+	if home.FocusedWrapper == focusedWrapperLeft {
+		name, query = home.selectedObjectQuery()
+	}
+
+	// The tab is named after the object when that name is free, so that a second
+	// press on the same table does not make two tabs with one name.
+	if name == "" || home.TabbedPane.GetTabByName(name) != nil {
+		name = home.nextEditorName()
+	}
+
+	return home.openQueryTab(name, query)
 }
 
 func (home *Home) createOrFocusEditorTab() {

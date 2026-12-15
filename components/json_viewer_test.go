@@ -2,7 +2,6 @@ package components
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -124,41 +123,41 @@ func TestSingleCellJSONArray(t *testing.T) {
 
 func TestJSONViewerShowsBracketValuesLiterally(t *testing.T) {
 	viewer := NewJSONViewer(tview.NewPages())
-	viewer.Show(map[string]string{"note": `{"tag":"[red]hi","region":["x"]}`}, nil)
+	viewer.ShowRecords([]jsonRecord{rec("note", `{"tag":"[red]hi","region":["x"]}`)}, nil)
 
-	want := "{\n  \"region\": [\n    \"x\"\n  ],\n  \"tag\": \"[red]hi\"\n}"
+	// The members are in the order of the text, not sorted.
+	want := "{\n  \"tag\": \"[red]hi\",\n  \"region\": [\n    \"x\"\n  ]\n}"
 	if got := viewer.TextView.GetText(true); got != want {
 		t.Errorf("GetText(true) = %q, want %q", got, want)
 	}
 }
 
-func TestFormatJSONRows(t *testing.T) {
-	long := strings.Repeat("long text ", 40) + "<tag> & more"
+func TestJSONViewerSingleCellOfAnArrayStaysOpen(t *testing.T) {
+	viewer := NewJSONViewer(tview.NewPages())
+	viewer.ShowRecords([]jsonRecord{rec("items", numbers(jsonFoldAbove+5))}, nil)
 
-	tests := []struct {
-		name string
-		rows []map[string]string
-		want string
-	}{
-		{"nothing", nil, "{}"},
-		{"one cell of json", []map[string]string{{"raw": `{"a":1}`}}, "{\n  \"a\": 1\n}"},
-		{"one cell of text keeps its column", []map[string]string{{"name": "bob"}}, "{\n  \"name\": \"bob\"\n}"},
-		{"one row", []map[string]string{{"id": "1", "name": "bob"}}, "{\n  \"id\": 1,\n  \"name\": \"bob\"\n}"},
-		{"cells of many rows are a list", []map[string]string{{"id": "1"}, {"id": "2"}}, "[\n  1,\n  2\n]"},
-		{"rows are a list of objects", []map[string]string{{"a": "1", "b": "x"}, {"a": "2", "b": "y"}}, "[\n  {\n    \"a\": 1,\n    \"b\": \"x\"\n  },\n  {\n    \"a\": 2,\n    \"b\": \"y\"\n  }\n]"},
-		{"long text is whole and not escaped", []map[string]string{{"a": long, "b": "1"}}, "{\n  \"a\": " + strconv.Quote(long) + ",\n  \"b\": 1\n}"},
+	if viewer.tree.longArrays != 0 {
+		t.Error("the value that is shown on its own was folded")
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := formatJSONRows(test.rows)
-			if err != nil {
-				t.Fatal(err)
-			}
+	if got := strings.Count(viewer.raw, "\n"); got != jsonFoldAbove+6 {
+		t.Errorf("raw has %d lines, want %d", got+1, jsonFoldAbove+7)
+	}
+}
 
-			if got != test.want {
-				t.Errorf("got\n%s\nwant\n%s", got, test.want)
-			}
-		})
+func TestJSONViewerCopiesTheWholeTextWhileFolded(t *testing.T) {
+	viewer := NewJSONViewer(tview.NewPages())
+	viewer.ShowRecords([]jsonRecord{rec("id", "1", "items", numbers(jsonFoldAbove+5))}, nil)
+
+	if viewer.tree.longArrays != 1 || !viewer.tree.folded {
+		t.Fatal("expected one folded array")
+	}
+
+	if got := strings.Count(viewer.raw, "1,\n"); got < jsonFoldAbove {
+		t.Errorf("the text to copy is folded: %d items", got)
+	}
+
+	if !viewer.tree.folded {
+		t.Error("making the text to copy opened the folds")
 	}
 }

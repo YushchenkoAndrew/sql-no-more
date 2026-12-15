@@ -38,7 +38,7 @@ func (table *ResultsTable) openAnalyze(query string) {
 	}
 
 	name := "EXPLAIN"
-	if refs := sqlstmt.Tables(query); len(refs) > 0 {
+	if refs := sqlstmt.Tables(table.dialect(), query); len(refs) > 0 {
 		name += " " + refs[0].Name
 	}
 

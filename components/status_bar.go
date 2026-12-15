@@ -8,6 +8,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/app"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 )
 
 // The bottom line has two sides. On the left are the keys that work where the
@@ -64,6 +65,12 @@ func renderChip(info connectionInfo, database string, state connState, width int
 
 	var tags []string
 
+	// The environment comes first: it is what a person looks for before they act.
+	envTag := environmentTag(info.Env, colors)
+	if envTag != "" {
+		tags = append(tags, envTag)
+	}
+
 	if stateTag != "" {
 		tags = append(tags, stateTag)
 	}
@@ -89,9 +96,17 @@ func renderChip(info connectionInfo, database string, state connState, width int
 
 		variants = append(variants, dot+" "+tagsText, tagsText)
 
-		// Of two words, the one about the link is the one to keep.
+		// Of the words, the environment and the link are the ones to keep.
+		if envTag != "" && stateTag != "" {
+			variants = append(variants, envTag+separator+stateTag)
+		}
+
 		if stateTag != "" {
 			variants = append(variants, stateTag)
+		}
+
+		if envTag != "" {
+			variants = append(variants, envTag)
 		}
 
 		variants = append(variants, colors.readOnly+"READ"+reset)
@@ -110,6 +125,32 @@ func renderChip(info connectionInfo, database string, state connState, width int
 	}
 
 	return ""
+}
+
+// environmentTag is the tag of the connection in the bar: production in the error
+// color and in reverse video, so that it cannot be taken for any other word; the
+// others in a quieter color.
+func environmentTag(env writeguard.Env, colors chipColors) string {
+	switch env.Kind {
+	case writeguard.None:
+		return ""
+	case writeguard.Production:
+		return reverseTag(colors.bad) + " " + env.Short() + " " + "[-:-:-]"
+	case writeguard.Staging:
+		return colors.warn + env.Short() + "[-]"
+	}
+
+	return colors.ok + escapeText(env.Short()) + "[-]"
+}
+
+// reverseTag is a color tag with the reverse video attribute added: "[#ff0000]"
+// becomes "[#ff0000::r]".
+func reverseTag(tag string) string {
+	if len(tag) < 2 || tag[len(tag)-1] != ']' {
+		return tag
+	}
+
+	return tag[:len(tag)-1] + "::r]"
 }
 
 // positionText is where the cursor is in the results: "Row 12/300 · Col 3/8".

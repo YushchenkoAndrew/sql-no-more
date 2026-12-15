@@ -15,6 +15,7 @@ import (
 	"github.com/jorgerojas26/lazysql/helpers/logger"
 	"github.com/jorgerojas26/lazysql/internal/framepace"
 	"github.com/jorgerojas26/lazysql/internal/keyproto"
+	"github.com/jorgerojas26/lazysql/internal/projectcfg"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -30,6 +31,10 @@ type Application struct {
 	context   context.Context
 	cancelFn  context.CancelFunc
 	waitGroup sync.WaitGroup
+
+	// ownScreen is set when the screen was given with SetScreen (a test's simulated
+	// one): Run then uses it as it is, and does not open a terminal of its own.
+	ownScreen bool
 
 	// Set before Run; invoked only on the UI event loop.
 	OnUpdateRequest func()
@@ -113,6 +118,25 @@ func (a *Application) ThemeConfig() ThemeConfig {
 	return cfg
 }
 
+// Project is what the project config file says about a connection and the
+// screen. It is never nil after the config is loaded.
+func (a *Application) Project() *projectcfg.Project {
+	if a.config == nil || a.config.Project == nil {
+		return &projectcfg.Project{}
+	}
+
+	return a.config.Project
+}
+
+// PasswordWarning is the warning about a password in a config file, or "".
+func (a *Application) PasswordWarning() string {
+	if a.config == nil {
+		return ""
+	}
+
+	return a.config.ProjectPasswordWarning()
+}
+
 // SaveThemePreset persists a built-in theme preset to the active config file.
 func (a *Application) SaveThemePreset(preset string) error {
 	return a.config.SaveThemePreset(preset)
@@ -128,11 +152,22 @@ func (a *Application) Register() func() {
 	return a.waitGroup.Done
 }
 
+// SetScreen gives the application a screen to use as it is: Run does not replace it
+// with the terminal that it would open by itself (see useExtendedKeys).
+func (a *Application) SetScreen(screen tcell.Screen) {
+	a.ownScreen = true
+	a.Application.SetScreen(screen)
+}
+
 // Run starts and blocks until the application is stopped.
 func (a *Application) Run(root *tview.Pages, configFile string) error {
 	a.SetRoot(framepace.Root{Primitive: root}, true)
 	a.config.ConfigFile = configFile
-	a.useExtendedKeys()
+
+	if !a.ownScreen {
+		a.useExtendedKeys()
+	}
+
 	return a.Application.Run()
 }
 

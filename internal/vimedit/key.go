@@ -97,4 +97,12 @@ type Result struct {
 	Changed bool
 	// Moved is true when the cursor or the mode changed.
 	Moved bool
+
+	// Effects are what the commands of the command line ask of the program, in
+	// the order they were given; the editor does none of them. Message says
+	// what a command did ("3 substitutions on 2 lines") and Error why it could
+	// not. They come with the key that ended the command (or the macro that ran it).
+	Effects []Effect
+	Message string
+	Error   string
 }

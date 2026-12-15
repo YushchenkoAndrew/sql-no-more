@@ -50,6 +50,8 @@ func (ct *ConnectionsTable) AddConnection(connection models.Connection) {
 	if connection.ReadOnly {
 		displayName = fmt.Sprintf("[%s]READ[-] ", app.Styles.ReadOnlyColor) + connection.Name
 	}
+
+	displayName = environmentPrefix(connection.Environment) + displayName
 	ct.SetCellSimple(rowCount, 0, displayName)
 	ct.connections = append(ct.connections, connection)
 }

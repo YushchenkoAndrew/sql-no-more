@@ -101,6 +101,14 @@ type SQLEditor struct {
 	ed      *vimedit.Editor
 	vimMode VimMode // mirrors ed.Mode() after every key
 
+	// --- the command line (":") ---
+	// onEffect carries out what a command asks of the results (sort, search,
+	// export); it returns why it could not, or "". notice is what the last
+	// command said, shown in the status bar until the next key.
+	onEffect    func(effect vimedit.Effect) string
+	notice      string
+	noticeError bool
+
 	// --- scroll ---
 	ox, oy int // display column offset, line offset
 	// sideways is set while the view is moved by the touchpad: the view stays
@@ -126,6 +134,9 @@ type SQLEditor struct {
 	clipTimer *time.Timer
 
 	// --- autocomplete ---
+	// dialect is the SQL of the connection: it decides what a string or a
+	// comment is, in the statement around the cursor and in the highlighting.
+	dialect     sqlstmt.Dialect
 	completer   *Autocompleter
 	acItems     []CompletionItem
 	acSelected  int
@@ -273,6 +284,15 @@ func (e *SQLEditor) SetColumns(table string, columns []string) {
 	}
 }
 
+// SetDialect tells the editor which SQL it holds. The highlighting is worked
+// out again, because the same text can read differently in another dialect.
+func (e *SQLEditor) SetDialect(dialect sqlstmt.Dialect) {
+	if e.dialect != dialect {
+		e.dialect = dialect
+		e.hlValid = false
+	}
+}
+
 // SetColumnCompletionLoader installs the callback used when completion is
 // requested for a known table whose columns are not cached yet.
 func (e *SQLEditor) SetColumnCompletionLoader(load func(table string)) {
@@ -292,6 +312,48 @@ func (e *SQLEditor) SetQueryCancelFunc(cancel func() bool) {
 // publishes eventSQLEditorEscape instead.
 func (e *SQLEditor) SetOnLeave(leave func()) {
 	e.onLeave = leave
+}
+
+// SetOnEffect installs the function that carries out the commands of the
+// command line that are about the results: sorting, searching and exporting.
+func (e *SQLEditor) SetOnEffect(carryOut func(effect vimedit.Effect) string) {
+	e.onEffect = carryOut
+}
+
+// commandHelp is what :help says: the commands, in one line.
+const commandHelp = ":N  :/pattern  :[range]s/pat/rep/[gi]  :[range]sort[!] [inu]  :[range]normal keys  :[range]run  :rsort col [desc]  :rsearch text  :export [path]  :q"
+
+// carryOutCommandResult shows what the command line said and does what it asked.
+func (e *SQLEditor) carryOutCommandResult(res vimedit.Result) {
+	switch {
+	case res.Error != "":
+		e.notice, e.noticeError = res.Error, true
+	case res.Message != "":
+		e.notice, e.noticeError = res.Message, false
+	}
+
+	for _, effect := range res.Effects {
+		switch effect.Kind {
+		case vimedit.EffectRun:
+			// The same way as Ctrl-R: the write guard, the transaction and the
+			// parameters all see the query.
+			e.Publish(eventSQLEditorQuery, effect.Text)
+		case vimedit.EffectLeave:
+			e.leave()
+		case vimedit.EffectHelp:
+			e.notice, e.noticeError = commandHelp, false
+		default:
+			if e.onEffect == nil {
+				e.notice, e.noticeError = "There are no results here to do that with", true
+
+				continue
+			}
+
+			if problem := e.onEffect(effect); problem != "" {
+				e.notice, e.noticeError = problem, true
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -395,8 +457,11 @@ func (e *SQLEditor) handleKey(event *tcell.EventKey) {
 		return
 	}
 
+	e.notice = ""
+
 	res := e.ed.Handle(key)
 	e.syncMode()
+	e.carryOutCommandResult(res)
 
 	if res.Leave {
 		// Esc in Normal mode stays in the editor: it is a key that is pressed
@@ -634,7 +699,7 @@ func (e *SQLEditor) hideAutocomplete() {
 // the popup also opens without a typed word and for a word that is already
 // complete: that is what Ctrl-K asks for.
 func (e *SQLEditor) triggerAutocomplete(force bool) {
-	stmt, pos := sqlstmt.Text(e.GetText(), e.ed.CursorOffset())
+	stmt, pos := sqlstmt.Text(e.dialect, e.GetText(), e.ed.CursorOffset())
 
 	// 1. Extract context: handles "table.col", "alias.col", and plain words
 	prefix, qualifier := extractCompletionContext(stmt, pos)
@@ -642,14 +707,14 @@ func (e *SQLEditor) triggerAutocomplete(force bool) {
 	// 2. Resolve table name: check aliases, then fall back to FROM/JOIN hints
 	tableName := qualifier
 	if qualifier != "" {
-		aliases := resolveAliases(stmt, pos)
+		aliases := resolveAliasesIn(e.dialect, stmt, pos)
 		if resolved, ok := aliases[strings.ToLower(qualifier)]; ok {
 			tableName = resolved
 		}
 		// Keep the original name if alias resolution didn't find it
 		// (it might be a real table name, not an alias)
 	} else {
-		tableName = extractTableHint(stmt, pos)
+		tableName = extractTableHintIn(e.dialect, stmt, pos)
 	}
 
 	e.acPrefix = prefix
@@ -713,7 +778,7 @@ func (e *SQLEditor) acceptCompletion() {
 		return
 	}
 
-	stmt, pos := sqlstmt.Text(e.GetText(), e.ed.CursorOffset())
+	stmt, pos := sqlstmt.Text(e.dialect, e.GetText(), e.ed.CursorOffset())
 	prefix := extractPrefix(stmt, pos)
 
 	e.ed.Complete(len(prefix), e.acItems[e.acSelected].Text)
@@ -733,7 +798,7 @@ func (e *SQLEditor) highlight(fg, bg tcell.Color) {
 		return
 	}
 
-	e.hlStyles = tokenizeSQL(e.ed.Text(), fg, bg)
+	e.hlStyles = tokenizeSQL(e.dialect, e.ed.Text(), fg, bg)
 
 	lines := e.ed.Lines()
 	e.hlStarts = e.hlStarts[:0]
@@ -961,11 +1026,25 @@ func (e *SQLEditor) drawStatusBar(screen tcell.Screen, x, y, width int) {
 		col++
 	}
 
-	for _, ch := range " " + e.ed.Pending() {
+	status := " " + e.ed.Pending()
+	if e.notice != "" && e.ed.Pending() == "" {
+		status = " " + e.notice
+	}
+
+	if recording := e.ed.Recording(); recording != 0 {
+		status += " recording @" + string(recording)
+	}
+
+	statusStyle := barStyle.Bold(true)
+	if e.noticeError && e.notice != "" && e.ed.Pending() == "" {
+		statusStyle = statusStyle.Foreground(app.Styles.ErrorColor)
+	}
+
+	for _, ch := range status {
 		if col >= width {
 			break
 		}
-		screen.SetContent(x+col, y, ch, nil, barStyle.Bold(true))
+		screen.SetContent(x+col, y, ch, nil, statusStyle)
 		col++
 	}
 

@@ -22,6 +22,9 @@ type QueryPreviewModal struct {
 	Table    *tview.Table
 	DBDriver drivers.Driver
 	Error    *tview.Modal
+	// Question is what is asked before the changes are sent. It names the
+	// environment of a connection that is tagged.
+	Question string
 }
 
 func NewQueryPreviewModal(queries *[]models.DBDMLChange, dbdriver drivers.Driver, onFinish func()) *QueryPreviewModal {
@@ -74,6 +77,7 @@ func NewQueryPreviewModal(queries *[]models.DBDMLChange, dbdriver drivers.Driver
 		Table:     table,
 		DBDriver:  dbdriver,
 		Error:     errorModal,
+		Question:  "Are you sure you want to execute the queries?",
 	}
 
 	table.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -82,7 +86,7 @@ func NewQueryPreviewModal(queries *[]models.DBDMLChange, dbdriver drivers.Driver
 		if command == commands.Quit || event.Key() == tcell.KeyEsc {
 			mainPages.RemovePage(pageNameDMLPreview)
 		} else if command == commands.Save {
-			confirmationModal := NewConfirmationModal("Are you sure you want to execute the queries?")
+			confirmationModal := NewConfirmationModal(r.Question)
 
 			confirmationModal.SetDoneFunc(func(_ int, buttonLabel string) {
 				if buttonLabel == "Yes" {

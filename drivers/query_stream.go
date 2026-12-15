@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/coltype"
 )
 
 const (
@@ -15,9 +18,16 @@ const (
 // QueryBatch is a database-neutral batch of rows returned by a streamed query.
 // Drivers emit column names with every batch so consumers do not need to know
 // anything about the driver's database library.
+//
+// ColumnInfo says what the columns are (their types and whether they can be
+// NULL). It is read before the first row, so the first batch has it and so does
+// every later one, and it is nil when the producer does not know (a driver
+// without it, a test). When it is set it has one entry for each of Columns, with
+// the same names.
 type QueryBatch struct {
-	Columns []string
-	Rows    [][]string
+	Columns    []string
+	ColumnInfo []coltype.Column
+	Rows       [][]string
 }
 
 // QueryStreamResult describes the rows consumed by StreamQuery. Columns is
@@ -25,9 +35,12 @@ type QueryBatch struct {
 // found one lookahead row beyond maxRows; that row is never included in a
 // QueryBatch.
 type QueryStreamResult struct {
-	Columns   []string
-	Rows      int
-	Truncated bool
+	Columns []string
+	// ColumnInfo is what QueryBatch.ColumnInfo is, for a result that has no
+	// batch to carry it (a query that returns no rows).
+	ColumnInfo []coltype.Column
+	Rows       int
+	Truncated  bool
 }
 
 // QueryStreamer is the driver-facing contract used by interactive SQL editor
@@ -47,7 +60,14 @@ func streamQuery(ctx context.Context, connection editorConnection, query string,
 	return streamQueryWithScanner(ctx, connection, query, maxRows, onBatch, newQueryRowScanner())
 }
 
-func streamQueryWithScanner(ctx context.Context, connection editorConnection, query string, maxRows int, onBatch func(QueryBatch) error, scanRow func(*sql.Rows, int) ([]string, error)) (streamResult QueryStreamResult, returnErr error) {
+func streamQueryWithScanner(ctx context.Context, connection editorConnection, query string, maxRows int, onBatch func(QueryBatch) error, scanRow func(*sql.Rows, int) ([]string, error)) (QueryStreamResult, error) {
+	return streamBoundQueryWithScanner(ctx, connection, query, nil, maxRows, onBatch, scanRow)
+}
+
+// streamBoundQueryWithScanner is streamQueryWithScanner for a query that has
+// placeholders: args are what the database/sql driver is given for them, so the
+// values are never part of the text of the query.
+func streamBoundQueryWithScanner(ctx context.Context, connection editorConnection, query string, args []any, maxRows int, onBatch func(QueryBatch) error, scanRow func(*sql.Rows, int) ([]string, error)) (streamResult QueryStreamResult, returnErr error) {
 	if onBatch == nil {
 		return QueryStreamResult{}, errNilQueryBatchHandler
 	}
@@ -63,7 +83,7 @@ func streamQueryWithScanner(ctx context.Context, connection editorConnection, qu
 		return QueryStreamResult{}, errors.New("database connection is nil")
 	}
 
-	rows, err := connection.QueryContext(ctx, query)
+	rows, err := connection.QueryContext(ctx, query, args...)
 	if err != nil {
 		return QueryStreamResult{}, err
 	}
@@ -80,7 +100,10 @@ func streamQueryWithScanner(ctx context.Context, connection editorConnection, qu
 		return QueryStreamResult{}, err
 	}
 
-	result := QueryStreamResult{Columns: append([]string(nil), columns...)}
+	result := QueryStreamResult{
+		Columns:    append([]string(nil), columns...),
+		ColumnInfo: resultColumns(rows, columns),
+	}
 	batch := make([][]string, 0, queryStreamBatchSize)
 
 	flush := func() error {
@@ -89,8 +112,9 @@ func streamQueryWithScanner(ctx context.Context, connection editorConnection, qu
 		}
 
 		current := QueryBatch{
-			Columns: result.Columns,
-			Rows:    batch,
+			Columns:    result.Columns,
+			ColumnInfo: result.ColumnInfo,
+			Rows:       batch,
 		}
 		if err := onBatch(current); err != nil {
 			return err
@@ -226,6 +250,20 @@ func streamQueryWithScanner(ctx context.Context, connection editorConnection, qu
 	}
 }
 
+// streamCell makes the cell of a value of an interactive result: the marker of
+// NULL for NULL, the text otherwise (text that looks like a marker is escaped,
+// see internal/cellmark). database/sql sets RawBytes to nil for NULL. It can
+// also hand an empty string over as nil when the driver returns it as a Go
+// string and nothing was scanned into the buffer before; that case is not
+// handled here (R8 reads the driver value itself and tells the two apart).
+func streamCell(value sql.RawBytes) string {
+	if value == nil {
+		return cellmark.Null
+	}
+
+	return cellmark.Text(string(value))
+}
+
 // newQueryRowScanner makes the function that reads a row of the result. It
 // keeps the places the values are scanned into and uses them for every row, so
 // a row costs the strings it returns and nothing else. The function is for one
@@ -252,12 +290,7 @@ func newQueryRowScanner() func(*sql.Rows, int) ([]string, error) {
 
 		row := make([]string, columnCount)
 		for i, value := range values {
-			if value == nil {
-				row[i] = "NULL"
-				continue
-			}
-
-			row[i] = string(value)
+			row[i] = streamCell(value)
 		}
 
 		return row, nil

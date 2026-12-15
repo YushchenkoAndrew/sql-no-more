@@ -11,12 +11,27 @@ func TestGlobalThemePickerShortcut(t *testing.T) {
 	App.SetOnThemePickerRequest(func() { called = true })
 	t.Cleanup(func() { App.SetOnThemePickerRequest(nil) })
 
-	event := tcell.NewEventKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	event := tcell.NewEventKey(tcell.KeyF9, 0, tcell.ModNone)
 	if forwarded := App.GetInputCapture()(event); forwarded != nil {
-		t.Fatal("Ctrl+T was forwarded instead of consumed")
+		t.Fatal("F9 was forwarded instead of consumed")
 	}
 	if !called {
-		t.Fatal("Ctrl+T did not request the theme picker")
+		t.Fatal("F9 did not request the theme picker")
+	}
+}
+
+func TestCtrlTIsNotTheThemePickerAnyMore(t *testing.T) {
+	called := false
+	App.SetOnThemePickerRequest(func() { called = true })
+	t.Cleanup(func() { App.SetOnThemePickerRequest(nil) })
+
+	event := tcell.NewEventKey(tcell.KeyCtrlT, 0, tcell.ModCtrl)
+	if forwarded := App.GetInputCapture()(event); forwarded == nil {
+		t.Fatal("Ctrl+T was consumed by the application: it belongs to the editor tab now")
+	}
+
+	if called {
+		t.Fatal("Ctrl+T requested the theme picker")
 	}
 }
 

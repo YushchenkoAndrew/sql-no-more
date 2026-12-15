@@ -35,6 +35,7 @@ type CSVExportOptions struct {
 	IsQueryResult              bool   // Whether the export is for SQL-editor results
 	CanExportAll               bool   // Whether replay-safe streaming export is available
 	ExportAllUnavailableReason string // Why query Export All is not offered
+	InitialPath                string // The path to start with, from the command line; empty is the default
 }
 
 // getDefaultExportDir returns the default directory for CSV export.
@@ -73,6 +74,9 @@ func NewCSVExportModal(opts CSVExportOptions, onExport func(filePath string, sco
 	timestamp := time.Now().Format("20060102_150405")
 	fileName := fmt.Sprintf("%s_%s_%s.csv", opts.DatabaseName, opts.TableName, timestamp)
 	defaultPath := filepath.Join(getDefaultExportDir(), fileName)
+	if opts.InitialPath != "" {
+		defaultPath = opts.InitialPath
+	}
 
 	cem.form = tview.NewForm().
 		AddInputField("File Path", defaultPath, 0, nil, nil)

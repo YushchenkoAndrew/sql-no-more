@@ -746,6 +746,7 @@ func (table *ResultsTable) applyMetadataResultValue(databaseName, tableName stri
 		columns, _ := value.([][]string)
 		table.SetColumns(columns)
 		table.updateMetadataRows(2, columns)
+		table.noteCachedColumns(databaseName, tableName, columns)
 	case MetadataPrimaryKeys:
 		primaryKeyColumnNames, _ := value.([]string)
 		table.SetPrimaryKeyColumnNames(primaryKeyColumnNames)

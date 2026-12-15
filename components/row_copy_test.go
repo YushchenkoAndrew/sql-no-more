@@ -17,10 +17,20 @@ func TestCopyRowRangeAndSelection(t *testing.T) {
 	table := newMarkTestTable([][]string{{"id"}, {"1"}, {"2"}, {"3"}, {"4"}})
 	table.SetSelectionChangedFunc(func(row, _ int) { table.previewRowRange(row) })
 	key := func(r rune) { table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone)) }
-	color := func(row int) tcell.Color { return table.GetCell(row, 0).BackgroundColor }
+	// The colour a cell is drawn with: a cell that has a style keeps it there.
+	color := func(row int) tcell.Color {
+		cell := table.GetCell(row, 0)
+		if cell.Style == tcell.StyleDefault {
+			return cell.BackgroundColor
+		}
+
+		_, background, _ := cell.Style.Decompose()
+
+		return background
+	}
 
 	table.Select(4, 0)
-	key('v')
+	key('V')
 	table.Select(2, 0)
 	if len(table.GetMarkedRowIndexes()) != 0 || !reflect.DeepEqual(table.copyRowIndexes(2), []int{2, 3, 4}) {
 		t.Fatalf("live reverse range: marks=%v copy=%v", table.GetMarkedRowIndexes(), table.copyRowIndexes(2))
@@ -40,15 +50,15 @@ func TestCopyRowRangeAndSelection(t *testing.T) {
 		t.Fatalf("committed range marks = %v", got)
 	}
 	table.Select(1, 0)
-	key('v')
+	key('V')
 	if got := table.copyRowIndexes(1); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("visual range should override existing marks: %v", got)
 	}
-	key('v') // Toggle off without committing row 1.
+	key('V') // Toggle off without committing row 1.
 	if color(1) == app.Styles.TableMarkedColor || table.state.rangeAnchor != 0 {
 		t.Fatal("v should cancel visual selection and restore colors")
 	}
-	key('v')
+	key('V')
 	table.tableInputCapture(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 	if table.state.rangeAnchor != 0 || len(table.GetMarkedRowIndexes()) != 3 {
 		t.Fatal("Esc should cancel visual selection without changing marks")
@@ -58,7 +68,7 @@ func TestCopyRowRangeAndSelection(t *testing.T) {
 		t.Fatalf("individual mark after range = %v", got)
 	}
 	table.Select(2, 0)
-	key('v')
+	key('V')
 	table.clearRowMarks()
 	if table.state.rangeAnchor != 0 || len(table.GetMarkedRowIndexes()) != 0 {
 		t.Fatal("rebuild should discard range preview and marks")
@@ -134,7 +144,7 @@ func TestSQLCopyFromEditorResults(t *testing.T) {
 	}
 	table.toggleRowMark(3)
 	table.Select(1, 0)
-	table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, 'v', tcell.ModNone))
+	table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, 'V', tcell.ModNone))
 	table.previewRowRange(2) // The selection callback does this in real tables.
 	got, err = table.formatCopyRows(2, "SQL")
 	if err != nil || got != "VALUES\n('a', 'b'),\n('c', 'd');" {
@@ -167,7 +177,7 @@ func TestVisualRangeRestoresExistingRowBackground(t *testing.T) {
 		originals[col] = rowCellPresentation{cell.Style, cell.BackgroundColor, cell.Transparent}
 	}
 	table.Select(1, 0)
-	table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, 'v', tcell.ModNone))
+	table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, 'V', tcell.ModNone))
 	table.previewRowRange(2)
 	table.previewRowRange(1)
 	assertOriginal(2, originals)
@@ -182,7 +192,7 @@ func TestVisualRangeRestoresExistingRowBackground(t *testing.T) {
 		originals[col] = rowCellPresentation{cell.Style, cell.BackgroundColor, cell.Transparent}
 	}
 	table.Select(2, 0)
-	table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, 'v', tcell.ModNone))
+	table.tableInputCapture(tcell.NewEventKey(tcell.KeyRune, 'V', tcell.ModNone))
 	table.previewRowRange(3)
 	table.tableInputCapture(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 	assertOriginal(2, originals)

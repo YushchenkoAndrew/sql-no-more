@@ -61,6 +61,17 @@ func (s *recordingScreen) row(y, width int) string {
 	return b.String()
 }
 
+// inner is the text of a line of the editor between its border, without the
+// blanks at the end. The line is counted from the first one under the title.
+func (s *recordingScreen) inner(line, width int) string {
+	runes := []rune(s.row(line+1, width))
+	if len(runes) < 2 {
+		return ""
+	}
+
+	return strings.TrimRight(string(runes[1:len(runes)-1]), " ")
+}
+
 func newDrawnEditor(width, height int) (*SQLEditor, *recordingScreen) {
 	editor := NewSQLEditor("")
 	editor.SetRect(0, 0, width, height)
@@ -73,16 +84,16 @@ func TestEditorDrawShowsTextAndModeBadge(t *testing.T) {
 	typeEditor(editor, "SELECT 1")
 	editor.Draw(screen)
 
-	if got := strings.TrimRight(screen.row(0, 40), " "); got != "SELECT 1" {
+	if got := screen.inner(0, 40); got != "SELECT 1" {
 		t.Fatalf("row 0 = %q", got)
 	}
-	if status := screen.row(5, 40); !strings.Contains(status, "INSERT") || !strings.Contains(status, "Ln 1, Col 9") {
+	if status := screen.row(4, 40); !strings.Contains(status, "INSERT") || !strings.Contains(status, "Ln 1, Col 9") {
 		t.Fatalf("status bar = %q", status)
 	}
 
 	pressEditor(editor, editorKey(tcell.KeyEscape), editorRune('2'), editorRune('d'))
 	editor.Draw(screen)
-	if status := screen.row(5, 40); !strings.Contains(status, "NORMAL") || !strings.Contains(status, "2d") {
+	if status := screen.row(4, 40); !strings.Contains(status, "NORMAL") || !strings.Contains(status, "2d") {
 		t.Fatalf("status bar = %q, want the mode and the pending keys", status)
 	}
 }
@@ -93,13 +104,13 @@ func TestEditorDrawInsertCursorIsATerminalBar(t *testing.T) {
 	editor.Draw(screen)
 
 	// Insert mode uses the terminal cursor as a vertical bar behind the text.
-	if !screen.cursorShown || screen.cursorX != 2 || screen.cursorY != 0 {
-		t.Fatalf("cursor shown=%v at (%d,%d), want it at (2,0)", screen.cursorShown, screen.cursorX, screen.cursorY)
+	if !screen.cursorShown || screen.cursorX != 3 || screen.cursorY != 1 {
+		t.Fatalf("cursor shown=%v at (%d,%d), want it at (3,1), inside the border", screen.cursorShown, screen.cursorX, screen.cursorY)
 	}
 	if screen.cursorStyle != tcell.CursorStyleSteadyBar {
 		t.Fatalf("cursor style = %v, want a steady bar", screen.cursorStyle)
 	}
-	if got := strings.TrimRight(screen.row(0, 40), " "); got != "ab" {
+	if got := screen.inner(0, 40); got != "ab" {
 		t.Fatalf("row = %q, the bar must not hide text", got)
 	}
 }
@@ -113,7 +124,7 @@ func TestEditorDrawNormalCursorIsABlockCell(t *testing.T) {
 	if screen.cursorShown {
 		t.Fatal("Normal mode draws its own block and hides the terminal cursor")
 	}
-	if r := screen.cells[[2]int{1, 0}]; r != 'b' {
+	if r := screen.cells[[2]int{2, 1}]; r != 'b' {
 		t.Fatalf("cursor cell = %q, want the character under the cursor", r)
 	}
 }
@@ -136,33 +147,58 @@ func TestEditorScrollsSidewaysAndStaysThere(t *testing.T) {
 	typeEditor(editor, "0123456789abcdefghijklmnopqrstuvwxyz")
 	pressEditor(editor, editorKey(tcell.KeyEscape), editorRune('0'))
 	editor.Draw(screen)
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, "0123") {
+	if got := screen.inner(0, 20); !strings.HasPrefix(got, "0123") {
 		t.Fatalf("row = %q, want the start of the line", got)
 	}
 
 	editor.scrollSideways(editorSideStep)
 	editor.Draw(screen)
 	moved := "0123456789"[editorSideStep : editorSideStep+4]
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, moved) {
+	if got := screen.inner(0, 20); !strings.HasPrefix(got, moved) {
 		t.Fatalf("row = %q, want the text moved by %d columns", got, editorSideStep)
 	}
 
 	// Drawing again must not snap the view back to the cursor.
 	editor.Draw(screen)
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, moved) {
+	if got := screen.inner(0, 20); !strings.HasPrefix(got, moved) {
 		t.Fatalf("row = %q, the view came back to the cursor", got)
 	}
 
 	editor.scrollSideways(-100)
 	editor.Draw(screen)
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, "0123") {
+	if got := screen.inner(0, 20); !strings.HasPrefix(got, "0123") {
 		t.Fatalf("row = %q, the view must stop at the start", got)
 	}
 
 	editor.scrollSideways(editorSideStep)
 	pressEditor(editor, editorRune('l'))
 	editor.Draw(screen)
-	if got := strings.TrimRight(screen.row(0, 20), " "); !strings.HasPrefix(got, "0123") {
+	if got := screen.inner(0, 20); !strings.HasPrefix(got, "0123") {
 		t.Fatalf("row = %q, a key must bring the view back to the cursor", got)
+	}
+}
+
+func TestEditorStatusBarShowsTheRegisterBeingRecordedAndTheMacroRuns(t *testing.T) {
+	editor, screen := newDrawnEditor(50, 6)
+	editor.SetText("a\nb\nc", false)
+	pressEditor(editor, editorKey(tcell.KeyEscape), editorRune('g'), editorRune('g'))
+	pressEditor(editor, editorRune('q'), editorRune('a'), editorRune('A'), editorRune('!'), editorKey(tcell.KeyEscape), editorRune('j'))
+	editor.Draw(screen)
+
+	if status := screen.row(4, 50); !strings.Contains(status, "recording @a") {
+		t.Fatalf("status bar = %q, want the register that is recorded", status)
+	}
+
+	pressEditor(editor, editorRune('q'))
+	editor.Draw(screen)
+
+	if status := screen.row(4, 50); strings.Contains(status, "recording") {
+		t.Fatalf("status bar = %q: q stopped the recording", status)
+	}
+
+	pressEditor(editor, editorRune('@'), editorRune('a'))
+
+	if got := editor.GetText(); got != "a!\nb!\nc" {
+		t.Fatalf("@a on the editor: %q", got)
 	}
 }

@@ -8,11 +8,14 @@ import (
 )
 
 const (
-	DefaultMaxOpenConnections      = 8
-	DefaultMaxIdleConnections      = 8
-	DefaultExactCountThreshold     = 50000
-	DefaultExactCountTimeoutMS     = 200
-	DefaultMaxQueryRows            = 1000
+	DefaultMaxOpenConnections  = 8
+	DefaultMaxIdleConnections  = 8
+	DefaultExactCountThreshold = 50000
+	DefaultExactCountTimeoutMS = 200
+	DefaultMaxQueryRows        = 1000
+	// DefaultMaxResultMemoryMB is how much memory the rows of an interactive
+	// result may take (an estimate of the text, see internal/resultbudget).
+	DefaultMaxResultMemoryMB       = 128
 	DefaultSchemaBulkLoadThreshold = 200
 	// DefaultMaxCellWidth is the most columns of the screen that a cell of the
 	// results takes; what is longer ends in an ellipsis (Ctrl-V shows it whole).
@@ -39,7 +42,86 @@ type AppConfig struct {
 	ExactCountThreshold          int `toml:"exact_count_threshold"`
 	ExactCountTimeoutMS          int `toml:"exact_count_timeout_ms"`
 	MaxQueryRows                 int `toml:"max_query_rows"`
-	SchemaBulkLoadThreshold      int `toml:"schema_bulk_load_threshold"`
+	MaxResultMemoryMB            int `toml:"max_result_memory_mb"`
+	// QueryParameters asks for the values of the $1, ?, :name and @name of a
+	// query before it runs (see internal/params). Off, a query is sent as it is.
+	QueryParameters bool `toml:"query_parameters"`
+	// SnapshotMemoryMB is how much memory the snapshots of the results of one
+	// editor tab may take together, and SnapshotsPerTab how many it keeps (see
+	// internal/resultdiff). Zero is the default of each.
+	SnapshotMemoryMB int `toml:"snapshot_memory_mb"`
+	SnapshotsPerTab  int `toml:"snapshots_per_tab"`
+	// SnapshotPreviousResults keeps the result that is on the screen of an
+	// editor tab as a snapshot when a new query is about to replace it (within the
+	// same limits). Off by default: keeping rows costs memory.
+	SnapshotPreviousResults bool `toml:"snapshot_previous_results"`
+	// RestoreSession keeps the tabs that are open (the tables with their filter
+	// and sort, the editors with their text) when the program is left, and opens
+	// them again at the next start of the same connection. Nothing is run: a
+	// restored editor only holds its text. Off by default.
+	RestoreSession          bool `toml:"restore_session"`
+	SchemaBulkLoadThreshold int  `toml:"schema_bulk_load_threshold"`
+	// TransactionIdleWarningSeconds is how long an open transaction may sit unused
+	// before the bar warns of it (see internal/txn). Zero is the default; a
+	// negative value turns the warning off. Nothing is ever rolled back for it.
+	TransactionIdleWarningSeconds int `toml:"transaction_idle_warning_seconds"`
+	// WriteProtection is how much the editor asks before it runs a statement that
+	// changes something: "standard" (the default), "strict" or "off" (see
+	// internal/writeguard). A connection can say its own. An unknown value is
+	// "standard": a typo never turns the protection off.
+	WriteProtection string `toml:"write_protection"`
+}
+
+// DefaultTransactionIdleWarningSeconds is how long a transaction idles before it
+// is warned of.
+const DefaultTransactionIdleWarningSeconds = 300
+
+// TransactionIdleWarning is how long an open transaction may idle before the
+// warning; zero or less is "never" (the config says so with a negative value).
+func (config AppConfig) TransactionIdleWarning() time.Duration {
+	seconds := config.TransactionIdleWarningSeconds
+
+	switch {
+	case seconds < 0:
+		return 0
+	case seconds == 0:
+		seconds = DefaultTransactionIdleWarningSeconds
+	}
+
+	return time.Duration(seconds) * time.Second
+}
+
+// Defaults of the snapshots of results.
+const (
+	DefaultSnapshotMemoryMB = 32
+	DefaultSnapshotsPerTab  = 5
+)
+
+// SnapshotLimits are how many snapshots a tab keeps and how many bytes they
+// may take together. A setting that is not positive is the default.
+func (config AppConfig) SnapshotLimits() (perTab int, bytes int64) {
+	perTab, megabytes := config.SnapshotsPerTab, config.SnapshotMemoryMB
+	if perTab <= 0 {
+		perTab = DefaultSnapshotsPerTab
+	}
+	if megabytes <= 0 {
+		megabytes = DefaultSnapshotMemoryMB
+	}
+
+	return perTab, int64(megabytes) << 20
+}
+
+// ResultMemoryBudget is the memory that the rows of an interactive result may
+// take, in bytes. It is never unlimited: 0 (or a value that is not valid) is
+// the default, because the point of the budget is that no setting of
+// max_query_rows can use all of the memory of the machine.
+func (config AppConfig) ResultMemoryBudget() int64 {
+	megabytes := config.MaxResultMemoryMB
+	if megabytes <= 0 {
+		megabytes = DefaultMaxResultMemoryMB
+	}
+
+	return int64(megabytes) << 20
 }
 
 type ConnectionPoolConfig struct {
@@ -87,6 +169,15 @@ type Connection struct {
 	URLParams string `toml:",omitempty"`
 
 	ReadOnly bool `toml:",omitempty"`
+
+	// Environment tags the connection: development, testing, staging or
+	// production (dev, test, stage and prod too), or any label of your own. A
+	// production connection is marked on the screen and asks for more before a
+	// statement that changes something is run (see internal/writeguard).
+	Environment string `toml:"environment,omitempty"`
+	// WriteProtection is the level of this connection: "standard", "strict" or
+	// "off". Empty is the one of the application.
+	WriteProtection string `toml:"write_protection,omitempty"`
 
 	// Pool limits are optional per-connection overrides. A nil value inherits
 	// the application setting; an explicit zero uses LazySQL's safe default.

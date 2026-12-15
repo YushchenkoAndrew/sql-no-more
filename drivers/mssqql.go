@@ -18,6 +18,8 @@ import (
 	"github.com/xo/dburl"
 
 	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/coltype"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -429,6 +431,13 @@ func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort st
 		return PageResult{Query: displayQueryString}, err
 	}
 
+	// The types are the same for every row, so they are read once.
+	columnTypes, err := rows.ColumnTypes()
+	if err != nil {
+		return PageResult{Query: displayQueryString}, err
+	}
+
+	columnInfo := coltype.FromSQLAll(columns, columnTypes)
 	results := [][]string{columns}
 
 	for rows.Next() {
@@ -442,11 +451,6 @@ func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort st
 			return PageResult{Query: displayQueryString}, errScan
 		}
 
-		columnTypes, err := rows.ColumnTypes()
-		if err != nil {
-			return PageResult{Query: displayQueryString}, err
-		}
-
 		if len(columnTypes) != len(rowValues) {
 			return PageResult{Query: displayQueryString}, errors.New("unexpected number of column")
 		}
@@ -455,7 +459,7 @@ func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort st
 
 		for i, col := range rowValues {
 			if col == nil {
-				row = append(row, "NULL&")
+				row = append(row, cellmark.Null)
 				continue
 			}
 
@@ -489,9 +493,12 @@ func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort st
 			nullable, _ := columnType.Nullable()
 
 			if nullable && colval == "" {
-				row = append(row, "NULL&")
+				// database/sql gives the same RawBytes for NULL and for an empty
+				// string here, so an empty value of a nullable column shows as
+				// NULL. (R8 reads the value as is and tells them apart.)
+				row = append(row, cellmark.Null)
 			} else {
-				row = append(row, colval)
+				row = append(row, cellmark.Text(colval))
 			}
 		}
 
@@ -510,7 +517,10 @@ func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort st
 		fetchLimit,
 	)
 
-	return newPageResult(results, displayQueryString, pageSize), nil
+	page := newPageResult(results, displayQueryString, pageSize)
+	page.Columns = columnInfo
+
+	return page, nil
 }
 
 func (db *MSSQL) GetEstimatedRowCount(ctx context.Context, database, table string) (*int64, error) {
@@ -623,6 +633,12 @@ func (db *MSSQL) DeleteRecord(ctx context.Context, database, table, primaryKeyCo
 }
 
 func (db *MSSQL) ExecuteDMLStatement(ctx context.Context, database, query string) (string, error) {
+	return db.ExecuteBoundDMLStatement(ctx, database, query, nil)
+}
+
+// ExecuteBoundDMLStatement runs a statement that has placeholders (@p1, @p2,
+// ...) with the arguments for them.
+func (db *MSSQL) ExecuteBoundDMLStatement(ctx context.Context, database, query string, args []any) (string, error) {
 	conn, cleanup, err := db.editorConnection(ctx, database)
 	if err != nil {
 		return "", err
@@ -634,7 +650,7 @@ func (db *MSSQL) ExecuteDMLStatement(ctx context.Context, database, query string
 		return "", errors.New("query is required")
 	}
 
-	res, err := conn.ExecContext(ctx, query)
+	res, err := conn.ExecContext(ctx, query, args...)
 	if err != nil {
 		return "", err
 	}
@@ -650,13 +666,36 @@ func (db *MSSQL) ExecuteDMLStatement(ctx context.Context, database, query string
 // StreamQuery incrementally emits interactive SQL results and honors context
 // cancellation through database/sql.
 func (db *MSSQL) StreamQuery(ctx context.Context, database, query string, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
+	return db.StreamBoundQuery(ctx, database, query, nil, maxRows, onBatch)
+}
+
+// StreamBoundQuery is StreamQuery for a query that has placeholders (@p1, @p2,
+// ...) with the arguments for them.
+func (db *MSSQL) StreamBoundQuery(ctx context.Context, database, query string, args []any, maxRows int, onBatch func(QueryBatch) error) (QueryStreamResult, error) {
 	conn, cleanup, err := db.editorConnection(ctx, database)
 	if err != nil {
 		return QueryStreamResult{}, err
 	}
 	defer cleanup()
 
-	return streamQuery(ctx, conn, query, maxRows, onBatch)
+	return streamBoundQueryWithScanner(ctx, conn, query, args, maxRows, onBatch, newQueryRowScanner())
+}
+
+// BeginTransaction opens a transaction on a connection of its own, in the
+// database (see Transaction).
+func (db *MSSQL) BeginTransaction(ctx context.Context, database string) (*Transaction, error) {
+	conn, cleanup, err := db.editorConnection(ctx, database)
+	if err != nil {
+		return nil, err
+	}
+
+	return beginTransaction(ctx, conn, cleanup, db.TransactionCaps())
+}
+
+// TransactionCaps: SQL Server goes on after most errors, and its schema changes
+// are part of the transaction.
+func (db *MSSQL) TransactionCaps() TransactionCaps {
+	return TransactionCaps{}
 }
 
 func (db *MSSQL) ExecuteQuery(ctx context.Context, database, query string) ([][]string, int, error) {

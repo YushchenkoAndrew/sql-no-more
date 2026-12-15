@@ -47,7 +47,7 @@ func TestIsConnectionError(t *testing.T) {
 	}
 }
 
-func waitFor(t *testing.T, what string, ok func() bool) {
+func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -95,11 +95,11 @@ func TestMonitorGoesDisconnectedAndComesBack(t *testing.T) {
 	}
 
 	// While the server stays down the probe keeps trying and fails.
-	waitFor(t, "a failed probe", func() bool { return monitor.State() == connDisconnected && changes.Load() >= 3 })
+	waitUntil(t, "a failed probe", func() bool { return monitor.State() == connDisconnected && changes.Load() >= 3 })
 
 	up.Store(true)
-	waitFor(t, "the probe to find the server again", func() bool { return monitor.State() == connConnected })
-	waitFor(t, "the probe goroutine to end", func() bool { return !monitor.probing.Load() })
+	waitUntil(t, "the probe to find the server again", func() bool { return monitor.State() == connConnected })
+	waitUntil(t, "the probe goroutine to end", func() bool { return !monitor.probing.Load() })
 }
 
 func TestMonitorIgnoresQueryErrorsAndCancels(t *testing.T) {

@@ -95,7 +95,7 @@ func (a *Application) useExtendedKeys() {
 
 	// tview starts the screen it is given, but turns the mouse and bracketed
 	// paste on only for the ones it makes itself.
-	a.SetScreen(a.pace(screen))
+	a.Application.SetScreen(a.pace(screen))
 	screen.EnableMouse()
 	screen.EnablePaste()
 

@@ -10,7 +10,21 @@ const (
 	markRunning  = "▶"
 	markFailed   = "✗"
 	markModified = "●"
+	// markTransaction is a tab that has a transaction open (see tx_table.go).
+	markTransaction = "◆"
 )
+
+// transactionMark is the mark of a tab that has a transaction open. A query that
+// is running keeps its own mark, because it is what changes the result in front
+// of you; every other mark gives way to the transaction, because what it holds is
+// lost if the tab is closed.
+func transactionMark(open bool, mark string) string {
+	if open && mark != markRunning {
+		return markTransaction
+	}
+
+	return mark
+}
 
 // tabMark chooses the one mark of a tab. A query that is running comes first,
 // because it is what changes the result in front of you; then a run that

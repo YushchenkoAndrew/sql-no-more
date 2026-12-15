@@ -82,3 +82,53 @@ func TestFuzzySearchOfBigTextIsFast(t *testing.T) {
 		t.Fatalf("searching 1000 long rows took %v", took)
 	}
 }
+
+// fuzzyMatcher is fuzzyPositions for a yes or a no, without allocating for
+// every cell. It must say yes exactly when fuzzyPositions finds the term.
+func TestFuzzyMatcherAgreesWithFuzzyPositions(t *testing.T) {
+	alphabet := []rune("abAB_ -é1")
+	next := uint32(12345)
+	random := func(n int) int {
+		next = next*1664525 + 1013904223
+
+		return int(next>>16) % n
+	}
+	word := func(maxLen int) string {
+		runes := make([]rune, random(maxLen+1))
+		for i := range runes {
+			runes[i] = alphabet[random(len(alphabet))]
+		}
+
+		return string(runes)
+	}
+
+	for i := range 20000 {
+		term, text := word(4), word(14)
+		if i%50 == 0 {
+			text = strings.Repeat("ab ", 120) + text // past the cut of the text
+		}
+
+		if term == "" || strings.ContainsAny(term, " ") {
+			continue
+		}
+
+		matcher := newFuzzyMatcher([]string{term})
+		want := fuzzyPositions(term, text) != nil
+
+		if got := matcher.matches(0, text); got != want {
+			t.Fatalf("term %q in %q: matcher says %v, fuzzyPositions says %v", term, text, got, want)
+		}
+	}
+}
+
+func TestFuzzyMatcherNeedsEveryTermInSomeCell(t *testing.T) {
+	matcher := newFuzzyMatcher(fuzzyTerms("ann 2024"))
+
+	if !matcher.rowMatches([]string{"1", "Ann Lee", "2024-01-01"}) {
+		t.Error("both terms are in the row, in different cells")
+	}
+
+	if matcher.rowMatches([]string{"1", "Ann Lee", "2023-01-01"}) {
+		t.Error("one term is not in the row")
+	}
+}

@@ -58,6 +58,16 @@ func (e *Editor) visualKey(k Key) {
 		}
 		return
 	}
+	if k.Code == KeyRune && k.Rune == ':' && e.pend.prefix == "" {
+		// The lines that are selected are the range; the selection ends.
+		e.marks.set = true
+		e.marks.from, e.marks.to = min(e.anchor.Row, e.cur.Row), max(e.anchor.Row, e.cur.Row)
+		e.exitVisual()
+		e.openCommandLine("'<,'>")
+
+		return
+	}
+
 	r, ok := commandRune(k)
 	if !ok {
 		e.pend = pending{}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -149,7 +150,7 @@ func TestClickHouse_Integration(t *testing.T) {
 
 	var streamed [][]string
 	streamResult, streamErr := db.StreamQuery(context.Background(), "", "SELECT id, note, tags, attrs FROM "+database+".events ORDER BY id", 2, func(batch QueryBatch) error { streamed = append(streamed, batch.Rows...); return nil })
-	if streamErr != nil || !streamResult.Truncated || len(streamed) != 2 || !reflect.DeepEqual(streamed[0], []string{"1", "NULL", "['a','b']", "{'k':1}"}) {
+	if streamErr != nil || !streamResult.Truncated || len(streamed) != 2 || !reflect.DeepEqual(streamed[0], []string{"1", cellmark.Null, "['a','b']", "{'k':1}"}) {
 		t.Fatalf("typed stream = %v, %+v, %v", streamed, streamResult, streamErr)
 	}
 

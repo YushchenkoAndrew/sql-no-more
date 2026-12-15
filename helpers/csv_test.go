@@ -426,3 +426,44 @@ func TestCSVWriter(t *testing.T) {
 		}
 	})
 }
+
+func TestCleanCellValueKeepsTextThatLooksLikeAMarker(t *testing.T) {
+	// The drivers escape such text with one more ampersand (internal/cellmark),
+	// and a file gets the text as it was.
+	for input, want := range map[string]string{
+		"NULL&&":    "NULL&",
+		"EMPTY&&":   "EMPTY&",
+		"DEFAULT&&": "DEFAULT&",
+		"NULL&&&":   "NULL&&",
+		"NULL":      "NULL",
+	} {
+		if got := CleanCellValue(input); got != want {
+			t.Errorf("CleanCellValue(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestCSVWriterBatchesWriteMarkersAsNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.csv")
+	writer, err := NewCSVWriter(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Abort()
+
+	// A streamed query result: a NULL, an empty string, and the text "NULL&".
+	if err := writer.WriteBatch([]string{"NULL&", "b", "c"}, [][]string{{"NULL&", "", "NULL&&"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(data), "NULL&,b,c\n,,NULL&\n"; got != want {
+		t.Fatalf("csv = %q, want %q", got, want)
+	}
+}

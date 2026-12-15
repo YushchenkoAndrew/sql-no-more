@@ -17,8 +17,17 @@ var (
 // quit leaves the program at once. Stop waits for the running tasks, which may
 // be waiting for the event loop, so it must not run on it.
 func quit() {
+	// What is open is kept first, on the event loop where it can be read.
+	if beforeQuit != nil {
+		beforeQuit()
+	}
+
 	go app.App.Stop()
 }
+
+// beforeQuit is what runs before the program is left by quit (on the event
+// loop). The home page sets it when the session is kept.
+var beforeQuit func()
 
 func closeQuitConfirmation() {
 	if mainPages != nil {

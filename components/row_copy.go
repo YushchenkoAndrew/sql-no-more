@@ -11,6 +11,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/app"
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/lib"
 )
 
@@ -265,7 +266,7 @@ func (table *ResultsTable) formatCopyRows(current int, format string) (string, e
 
 func (table *ResultsTable) isCopyNull(row, col int) bool {
 	cell := table.GetCell(row, col)
-	return cell != nil && cell.GetReference() == "NULL&"
+	return cell != nil && cell.GetReference() == cellmark.Null
 }
 
 func (table *ResultsTable) copySQLIdentifier(name string) string {
