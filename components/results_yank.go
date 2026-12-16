@@ -12,11 +12,11 @@ import (
 //
 //	y w      the value of the cell
 //	y y      the row as text, tab separated (the marked rows, or the selected ones)
-//	y s      the rows as SQL INSERT
-//	y m      the rows as a Markdown table
-//	y j      the rows as JSON
-//	y c      the rows as CSV
-//	y Enter  the menu of all of them
+//	y s      the row as SQL INSERT
+//	y m      the row as Markdown
+//	y j      the row as JSON
+//	y c      the row as CSV
+//	y Enter  a menu of all of those
 //	y Esc    nothing
 //
 // Y still opens the menu of formats for the rows. Any other key after y cancels
@@ -54,7 +54,7 @@ func (table *ResultsTable) finishYank(event *tcell.EventKey) {
 	case commands.YankCell:
 		table.copyCellValue(row, column)
 	case commands.YankRows:
-		table.copyRowsText(row)
+		table.copyRowsAs(row, "Text")
 	case commands.YankSQL:
 		table.copyRowsAs(row, "SQL")
 	case commands.YankMarkdown:
@@ -65,21 +65,6 @@ func (table *ResultsTable) finishYank(event *tcell.EventKey) {
 		table.copyRowsAs(row, "CSV")
 	case commands.YankChoose:
 		table.showCopyRowsAs(row, column, true)
-	}
-}
-
-// copyRowsAs puts the rows (the selected ones, the marked ones, or the row of the
-// cursor) on the clipboard in one of the formats of the menu.
-func (table *ResultsTable) copyRowsAs(row int, format string) {
-	text, err := table.formatCopyRows(row, format)
-	if err != nil {
-		table.SetError(err.Error(), nil)
-
-		return
-	}
-
-	if table.writeClipboard(text) {
-		table.cancelRowRange()
 	}
 }
 
@@ -94,10 +79,20 @@ func (table *ResultsTable) copyCellValue(row, column int) {
 	table.writeClipboard(cellText(cell))
 }
 
-// copyRowsText puts the row on the clipboard as text, the cells tab separated
-// and the rows one to a line. With rows marked or selected it is those rows.
-func (table *ResultsTable) copyRowsText(row int) {
-	table.copyRowsAs(row, "Text")
+// copyRowsAs puts the row on the clipboard in a format: "Text" (the cells tab
+// separated, the rows one to a line), "SQL", "Markdown", "JSON" or "CSV". With rows
+// marked or selected it is those rows.
+func (table *ResultsTable) copyRowsAs(row int, format string) {
+	text, err := table.formatCopyRows(row, format)
+	if err != nil {
+		table.SetError(err.Error(), nil)
+
+		return
+	}
+
+	if table.writeClipboard(text) {
+		table.cancelRowRange()
+	}
 }
 
 // writeClipboard says whether the text was written.

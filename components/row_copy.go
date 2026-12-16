@@ -58,8 +58,9 @@ func copyOptions(withCell bool) []copyOption {
 	var options []copyOption
 
 	if withCell {
-		options = append(options, copyOption{"Cell value", 'v', copyFormatCell})
-		options = append(options, copyOption{"Row as text (tab separated)", 't', "Text"})
+		// The keys are the ones after y: y w, y y.
+		options = append(options, copyOption{"Cell value", 'w', copyFormatCell})
+		options = append(options, copyOption{"Row as text (tab separated)", 'y', "Text"})
 	}
 
 	return append(options,
@@ -98,6 +99,7 @@ func (table *ResultsTable) showCopyRowsAs(current, column int, withCell bool) {
 	list.SetSelectedStyle(tcell.StyleDefault.Background(app.Styles.SecondaryTextColor).Foreground(app.Styles.ContrastSecondaryTextColor))
 
 	closePicker := func() {
+		table.state.copyMenu = nil
 		table.Page.RemovePage(pageNameCopyRowsAs)
 		App.SetFocus(table.Table)
 	}
@@ -151,8 +153,37 @@ func (table *ResultsTable) showCopyRowsAs(current, column int, withCell bool) {
 			AddItem(nil, 0, 1, false), len(options)+2, 0, true).
 		AddItem(nil, 0, 1, false)
 
+	table.state.copyMenu = list
+
 	table.Page.AddPage(pageNameCopyRowsAs, modal, true, true)
 	App.SetFocus(list)
+}
+
+// copyMenuKey gives a key to the menu of formats while it is open, whoever has the
+// keyboard: the menu is modal, so a key is for it or for nothing, and it can always be
+// closed. It says whether the menu took the key.
+func (table *ResultsTable) copyMenuKey(event *tcell.EventKey) bool {
+	list := table.state.copyMenu
+	if list == nil {
+		return false
+	}
+
+	if table.Page == nil || !table.Page.HasPage(pageNameCopyRowsAs) {
+		table.state.copyMenu = nil
+
+		return false
+	}
+
+	if handler := list.InputHandler(); handler != nil {
+		handler(event, func(p tview.Primitive) { App.SetFocus(p) })
+	}
+
+	// The menu may have closed itself with the key; when it did not, it has the keyboard.
+	if table.state.copyMenu != nil && !list.HasFocus() {
+		App.SetFocus(list)
+	}
+
+	return true
 }
 
 // formatCopyRows formats visible result values, not DB-native typed values.

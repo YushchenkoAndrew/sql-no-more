@@ -190,7 +190,8 @@ const (
 	YankRows
 	YankChoose
 	YankCancel
-	// The formats of the rows, straight after y: y s, y m, y j, y c.
+
+	// The formats a yank copies at once: y s, y m, y j, y c.
 	YankSQL
 	YankMarkdown
 	YankJSON

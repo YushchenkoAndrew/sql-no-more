@@ -22,6 +22,8 @@ type ResultsTableState struct {
 	// yankPending says that y was pressed and the key that says what to copy is
 	// awaited (see results_yank.go).
 	yankPending bool
+	// copyMenu is the menu of formats while it is open (see row_copy.go).
+	copyMenu *tview.List
 	// selectionQuiet says that the table does not have the focus, so the cell of
 	// the cursor is drawn quietly (see cell_style.go).
 	selectionQuiet bool

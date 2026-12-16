@@ -18,6 +18,12 @@ import (
 )
 
 func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.EventKey {
+	// The menu of formats is modal: a key that reaches the table while it is open
+	// is for the menu.
+	if table.copyMenuKey(event) {
+		return nil
+	}
+
 	// After y, the next key says what to copy.
 	if table.state.yankPending {
 		table.finishYank(event)

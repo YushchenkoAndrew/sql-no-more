@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/app"
 	"github.com/jorgerojas26/lazysql/commands"
@@ -163,28 +164,113 @@ func TestYWaitsForTheSecondKeyThroughTheInputCapture(t *testing.T) {
 	}
 }
 
-// The formats that were in the menu are one key after y, and give what the menu gave.
-func TestYThenAFormatKeyCopiesTheRowsInThatFormat(t *testing.T) {
-	for key, want := range map[rune]string{
-		's': "VALUES",
-		'm': "| id | name | note |",
+// The menu of formats takes the keys while it is open, wherever the keyboard is, so it
+// can always be closed and used.
+func TestTheMenuOfFormatsTakesTheKeysAndClosesWithEscape(t *testing.T) {
+	table, copied := yankTable(t)
+	table.Page = tview.NewPages()
+	*copied = "before"
+
+	table.beginYank()
+	table.finishYank(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+
+	if !table.Page.HasPage(pageNameCopyRowsAs) || table.state.copyMenu == nil {
+		t.Fatal("y Enter did not open the menu")
+	}
+
+	// A key that moves in the menu does not reach the table.
+	row, _ := table.GetSelection()
+
+	if got := table.tableInputCapture(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone)); got != nil {
+		t.Fatal("a key for the menu was passed on to the table")
+	}
+
+	if after, _ := table.GetSelection(); after != row {
+		t.Fatal("the key moved the cursor of the table under the menu")
+	}
+
+	if table.state.copyMenu.GetCurrentItem() != 1 {
+		t.Fatalf("Down moved the menu to item %d, want 1", table.state.copyMenu.GetCurrentItem())
+	}
+
+	// Esc closes it.
+	if got := table.tableInputCapture(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone)); got != nil {
+		t.Fatal("Esc was passed on")
+	}
+
+	if table.Page.HasPage(pageNameCopyRowsAs) || table.state.copyMenu != nil {
+		t.Fatal("Esc did not close the menu")
+	}
+
+	if *copied != "before" {
+		t.Fatalf("closing the menu copied %q", *copied)
+	}
+
+	// And the keys belong to the table again.
+	if got := table.tableInputCapture(tcell.NewEventKey(tcell.KeyDown, 0, tcell.ModNone)); got == nil {
+		t.Fatal("the table does not get its keys after the menu closed")
+	}
+}
+
+// The keys of the menu are the ones after y: w for the cell, y for the row as text.
+func TestTheMenuKeysAreTheKeysAfterY(t *testing.T) {
+	for key, want := range map[rune]string{'w': "Alice", 'y': "1\tAlice\t"} {
+		table, copied := yankTable(t)
+		table.Page = tview.NewPages()
+
+		table.beginYank()
+		table.finishYank(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+		table.tableInputCapture(rune_(key))
+
+		if *copied != want {
+			t.Errorf("%c in the menu copied %q, want %q", key, *copied, want)
+		}
+
+		if table.Page.HasPage(pageNameCopyRowsAs) {
+			t.Errorf("%c did not close the menu", key)
+		}
+	}
+}
+
+// y s, y m, y j and y c copy the row in that format at once, with no menu, and each
+// goes through the input capture of the table like a key of the terminal.
+func TestYAndAFormatKeyCopiesTheRowAtOnce(t *testing.T) {
+	for key, contains := range map[rune]string{
+		's': "('1', 'Alice', '')",
+		'm': "| Alice |",
 		'j': `"name": "Alice"`,
-		'c': "id,name,note\n1,Alice,",
+		'c': "Alice",
 	} {
 		table, copied := yankTable(t)
-		table.beginYank()
+		table.Page = tview.NewPages()
 
-		if got := table.tableInputCapture(rune_(key)); got != nil {
-			t.Fatalf("y %c was passed on", key)
+		table.tableInputCapture(rune_('y'))
+		table.tableInputCapture(rune_(key))
+
+		if !strings.Contains(*copied, contains) {
+			t.Errorf("y %c copied %q, want it to hold %q", key, *copied, contains)
 		}
 
-		if !strings.Contains(*copied, want) {
-			t.Errorf("y %c copied %q, want it to hold %q", key, *copied, want)
+		if table.Page.HasPage(pageNameCopyRowsAs) {
+			t.Errorf("y %c opened the menu", key)
 		}
 
-		menu, err := table.formatCopyRows(1, map[rune]string{'s': "SQL", 'm': "Markdown", 'j': "JSON", 'c': "CSV"}[key])
-		if err != nil || menu != *copied {
-			t.Errorf("y %c copied %q, the menu gives %q (%v)", key, *copied, menu, err)
+		if table.state.yankPending {
+			t.Errorf("y %c left the copy waiting", key)
+		}
+	}
+}
+
+// The bar after y lists every key that works there.
+func TestTheBarAfterYListsTheFormatKeys(t *testing.T) {
+	table, _ := yankTable(t)
+	table.Home = &Home{HelpStatus: NewHelpStatus()}
+	table.beginYank()
+
+	text := table.Home.HelpStatus.GetText(true)
+	for _, want := range []string{"SQL", "Markdown", "JSON", "CSV", "Menu"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the bar after y does not show %q: %q", want, text)
 		}
 	}
 }
