@@ -1,9 +1,9 @@
 # Anonymous aggregate usage counts
 
 Official release builds with an embedded collector display a first-run disclosure
-**before sending anything**. **Keep enabled** is the default; Esc keeps it enabled
-too. **Disable** stores a global opt-out. Ctrl+C after seeing the disclosure saves
-the default but exits without sending. No preference is stored if terminal
+**before sending anything**. Telemetry is **off by default**: **Keep disabled** is
+the default button, and Esc keeps it disabled too. Only **Enable** stores an opt-in.
+Ctrl+C after seeing the disclosure saves the default (disabled) and exits. No preference is stored if terminal
 initialization fails before displaying the disclosure.
 
 A missing collector URL, `--no-telemetry`, `DO_NOT_TRACK=1`,
@@ -187,7 +187,7 @@ Nothing is provisioned or billed by this repository. From
    variable `TELEMETRY_ENDPOINT` with the full HTTPS `/v1/events` URL (already
    done in the current account). The release workflow embeds this public URL
    (not a secret) and the release version using GoReleaser. Future releases
-   then display the first-run disclosure with an opt-out.
+   then display the first-run disclosure, with telemetry off unless the user chooses Enable.
    To disable collection for future releases, unset the variable; to disable
    existing releases, remove the deployed Worker.
 

@@ -1,6 +1,6 @@
 # 0004. A typed Result Set, in two stages
 
-Status: accepted. Stage 1 is implemented (roadmap item R8); Stage 2 is not started and is blocked on the condition under "Consequences" (a test per driver, and a machine that builds the repository).
+Status: accepted. Stage 1 is implemented; Stage 2 is not started and is blocked on the condition under "Consequences" (a test per driver, and a machine that builds the repository).
 
 ## Context
 

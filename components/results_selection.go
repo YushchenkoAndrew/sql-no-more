@@ -132,39 +132,82 @@ func (table *ResultsTable) markRowRange(start, end int) {
 // previewRowRange highlights the inclusive visual range without changing the
 // individually marked rows. Remember original styles and transparency so Esc
 // restores normal, updated, deleted and inserted cells exactly.
+//
+// It is called for every move of the cursor while a range is on, so it only does
+// the rows that enter the range and the rows that leave it: the ones that stay
+// are already highlighted, and with a range of thousands of rows doing all of
+// them again for each key made the keys slower the longer the range was.
 func (table *ResultsTable) previewRowRange(end int) {
 	if table.state.rangeAnchor == 0 || end <= 0 || end >= table.GetRowCount() {
 		return
 	}
-	table.restoreRowRangeCells()
+
 	table.state.rangeEnd = end
-	table.state.rangeCells = map[int][]rowCellPresentation{}
+
 	start := table.state.rangeAnchor
 	if start > end {
 		start, end = end, start
 	}
+
+	covered := table.state.rangeCells != nil
+	coveredFrom, coveredTo := table.state.rangeFrom, table.state.rangeTo
+
+	if !covered {
+		table.state.rangeCells = map[int][]rowCellPresentation{}
+		coveredFrom, coveredTo = 1, 0
+	}
+
+	// The rows that were highlighted and are not in the range any more.
+	for row := coveredFrom; row <= min(coveredTo, start-1); row++ {
+		table.restoreRangeRow(row)
+	}
+
+	for row := max(coveredFrom, end+1); row <= coveredTo; row++ {
+		table.restoreRangeRow(row)
+	}
+
+	// The rows that were not highlighted and are in the range now.
 	for row := start; row <= end; row++ {
+		if row >= coveredFrom && row <= coveredTo {
+			// Already highlighted: go to the rows after them.
+			row = coveredTo
+
+			continue
+		}
+
 		original := make([]rowCellPresentation, table.GetColumnCount())
 		for col := range original {
 			cell := table.GetCell(row, col)
 			original[col] = rowCellPresentation{cell.Style, cell.BackgroundColor, cell.Transparent}
 		}
+
 		table.state.rangeCells[row] = original
 		table.SetRowColor(row, app.Styles.TableMarkedColor)
 	}
+
+	table.state.rangeFrom, table.state.rangeTo = start, end
+}
+
+// restoreRangeRow puts the cells of a row of the range back as they were.
+func (table *ResultsTable) restoreRangeRow(row int) {
+	for col, original := range table.state.rangeCells[row] {
+		if cell := table.GetCell(row, col); cell != nil {
+			cell.Style = original.style
+			cell.BackgroundColor = original.background
+			cell.Transparent = original.transparent
+		}
+	}
+
+	delete(table.state.rangeCells, row)
 }
 
 func (table *ResultsTable) restoreRowRangeCells() {
-	for row, originals := range table.state.rangeCells {
-		for col, original := range originals {
-			if cell := table.GetCell(row, col); cell != nil {
-				cell.Style = original.style
-				cell.BackgroundColor = original.background
-				cell.Transparent = original.transparent
-			}
-		}
+	for row := range table.state.rangeCells {
+		table.restoreRangeRow(row)
 	}
+
 	table.state.rangeCells = nil
+	table.state.rangeFrom, table.state.rangeTo = 0, 0
 }
 
 func (table *ResultsTable) cancelRowRange() {
@@ -200,13 +243,19 @@ func (table *ResultsTable) markedRowsToText() string {
 	var builder strings.Builder
 	wroteRow := false
 
-	for _, rowIndex := range table.GetMarkedRowIndexes() {
+	indexes := table.GetMarkedRowIndexes()
+
+	for _, rowIndex := range indexes {
 		if rowIndex <= 0 || rowIndex >= rowCount {
 			continue
 		}
 
 		if wroteRow {
 			_ = builder.WriteByte('\n')
+		} else if len(indexes) > 1 {
+			// Making room for what the text is likely to be, once, costs less than
+			// growing it again and again as the rows are written.
+			builder.Grow(columnCount * 16 * len(indexes))
 		}
 
 		for columnIndex := 0; columnIndex < columnCount; columnIndex++ {

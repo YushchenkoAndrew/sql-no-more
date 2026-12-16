@@ -23,29 +23,39 @@ type PasswordSource struct {
 // GatherPassword puts the password in the spec, from the first source that has
 // one:
 //
-//  1. --password-stdin, --password-file or --password-env (only one of them),
+//  1. --password / -W, --password-stdin, --password-file or --password-env
+//     (only one of them): what the command line says is stronger than a file,
 //  2. the password of the config file (already in the spec),
 //  3. the prompt, when the spec needs one and there is a person to ask.
+//
+// The password of --password is used exactly as it was typed: nothing is trimmed,
+// decoded or changed. Escaping for a URL is done once, when the URL is made.
 //
 // The errors name the source (the variable, the file), never the password.
 func GatherPassword(spec *Spec, connect Connect, source PasswordSource) error {
 	explicit := 0
 
-	for _, set := range []bool{connect.PasswordStdin, connect.PasswordFile != "", connect.PasswordEnv != ""} {
+	for _, set := range []bool{connect.PasswordGiven, connect.PasswordStdin, connect.PasswordFile != "", connect.PasswordEnv != ""} {
 		if set {
 			explicit++
 		}
 	}
 
 	if explicit > 1 {
-		return errors.New("choose one of --password-stdin, --password-file and --password-env")
+		return errors.New("choose one of --password, --password-stdin, --password-file and --password-env")
+	}
+
+	if connect.PasswordGiven && connect.NoPassword {
+		return errors.New("--password and --no-password say the opposite")
 	}
 
 	if explicit == 1 && spec.Named != nil {
-		return errors.New("the password of a named connection is in its config: --password-env, --password-file and --password-stdin need a driver")
+		return errors.New("the password of a named connection is in its config: --password, --password-env, --password-file and --password-stdin need a driver")
 	}
 
 	switch {
+	case connect.PasswordGiven:
+		spec.Password, spec.PasswordSet = connect.Password, true
 	case connect.PasswordStdin:
 		password, err := firstLine(source.Stdin)
 		if err != nil {

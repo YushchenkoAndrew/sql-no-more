@@ -169,6 +169,7 @@ sql-no-more postgres://app@localhost/focal                 # a URL, as it always
 | `-U`, `--user` | User name. |
 | `-d`, `--database` | Database; for SQLite the file. |
 | `-o`, `--option key=value` | Driver option; repeat it for more (`-o sslmode=require -o connect_timeout=5`). |
+| `-W`, `--password PASSWORD` | The password, as an argument. See the warning below. |
 | `--password-env NAME` | Read the password from the environment variable `NAME`. |
 | `--password-file PATH` | Read it from the first line of a file. |
 | `--password-stdin` | Read it from the first line of the standard input. |
@@ -180,13 +181,32 @@ The drivers are `postgres` (`postgresql`, `pg`), `mysql` (`mariadb`), `sqlite`
 (a driver wins if both are the same word). A connection of the picker that runs
 commands before it connects has to be opened from the picker.
 
-**There is no `--password VALUE`**: a value on the command line stays in the
-history of the shell and shows in the list of processes, so it is refused with a
-message that says what to use instead. Where the password comes from, first one
-wins: `--password-stdin`, `--password-file` or `--password-env` (only one of
-them), then `password` of the config file, then the prompt, which is asked when
-the connection has a user, the driver is not SQLite, and the standard input is a
-terminal. An empty answer means no password.
+**Password on the command line.** `--password` (or `-W`) takes the password as it is
+typed, and hands it to the driver whole: spaces, quotes, `@`, `:`, `/`, `#`, `%` and
+non-ASCII text are kept, so quote it for your shell (`--password 'my secret #1'`).
+Nothing is trimmed or decoded; it is only escaped once, when the URL for the driver
+is made. `--password ''` is an empty password, and is not asked about again.
+
+> **Security trade-off.** A password given as an argument can stay in the history
+> of your shell and is visible to other users of the machine in the list of
+> processes (`ps`, `/proc/<pid>/cmdline`) for as long as the program runs. It is
+> there because you asked for it, and it works, but if that exposure matters use
+> one of these instead: the `[connection]` of a config file (with
+> `password = "${env:NAME}"` to keep it out of the file too), `--password-env`,
+> `--password-file`, `--password-stdin`, or leave the password out and you are
+> asked, with nothing shown on the screen.
+
+The program never writes the password anywhere: not in the log, not in the line that
+shows the connection, not in an error (a URL in a message has `xxxxx` in its place), and
+a connection that is printed with `%v` has `password=xxxxx`. It cannot hide the argument
+from `ps`, which is the operating system's.
+
+Where the password comes from, first one wins: `--password`, `--password-stdin`,
+`--password-file` or `--password-env` (only one of them: two are an error), then
+`password` of the config file, then the prompt, which is asked when the connection
+has a user, the driver is not SQLite, and the standard input is a terminal. An empty
+answer means no password. **What the command line says is stronger than the config
+file**, so `--password` replaces `password` of the `[connection]`.
 
 **Precedence**, strongest first:
 

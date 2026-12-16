@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -143,18 +144,224 @@ func TestConnectFlagsWithoutConnectAreAnError(t *testing.T) {
 	}
 }
 
-func TestAPasswordOnTheCommandLineIsRefusedAndNeverEchoed(t *testing.T) {
-	for _, args := range [][]string{{"connect", "postgres", "--password", "hunter2"}, {"connect", "postgres", "--password=hunter2"}} {
-		var output bytes.Buffer
+func TestPasswordFlagAndItsShortForm(t *testing.T) {
+	cases := [][]string{
+		{"connect", "postgres", "--password", "s3cret"},
+		{"connect", "postgres", "--password=s3cret"},
+		{"connect", "postgres", "-password", "s3cret"},
+		{"connect", "postgres", "-W", "s3cret"},
+		{"connect", "postgres", "-W=s3cret"},
+		{"-W", "s3cret", "connect", "postgres"},
+		{"connect", "-W", "s3cret", "postgres", "--host", "h"},
+	}
 
-		_, err := Parse(args, "sql-no-more", &output)
-		if err == nil || !strings.Contains(err.Error(), "--password-env") {
-			t.Fatalf("%v: %v", args, err)
+	for _, args := range cases {
+		options := parse(t, args...)
+		if options.Connect.Password != "s3cret" || !options.Connect.PasswordGiven {
+			t.Errorf("%v: %+v", args, options.Connect.PasswordGiven)
 		}
+	}
 
-		if strings.Contains(err.Error(), "hunter2") || strings.Contains(output.String(), "hunter2") {
-			t.Errorf("the password was written: %v / %s", err, output.String())
+	if got := parse(t, "connect", "postgres"); got.Connect.PasswordGiven || got.Connect.Password != "" {
+		t.Error("a password that was not given is there")
+	}
+}
+
+func TestPasswordsWithSpecialCharactersAndSpacesAreKeptAsTyped(t *testing.T) {
+	passwords := []string{
+		"my secret password",
+		"  leading and trailing  ",
+		`p@ss/w:rd#1 ?&=%é`,
+		"quote'and\"double",
+		"$HOME `ls` \\ ; | & > <",
+		"-starts-with-dash",
+		"--looks-like-a-flag",
+		"a=b",
+		"日本語パスワード",
+		"tab\there",
+		"",
+	}
+
+	for _, password := range passwords {
+		for _, form := range [][]string{{"--password", password}, {"-W", password}, {"--password=" + password}, {"-W=" + password}} {
+			args := append([]string{"connect", "postgres", "--host", "h", "--user", "u", "--database", "d"}, form...)
+
+			options := parse(t, args...)
+			if options.Connect.Password != password || !options.Connect.PasswordGiven {
+				t.Errorf("%q: read as %q (given %v)", form, options.Connect.Password, options.Connect.PasswordGiven)
+
+				continue
+			}
+
+			spec := mustResolve(t, options.Connect, nil)
+			if err := GatherPassword(spec, options.Connect, PasswordSource{}); err != nil {
+				t.Fatal(err)
+			}
+
+			// The driver gets the password whole: the URL, read back, has it.
+			parsed, err := url.Parse(urlOf(t, spec))
+			if err != nil {
+				t.Fatalf("%q: %v", password, err)
+			}
+
+			got, _ := parsed.User.Password()
+			if spec.Password != password || (password != "" && got != password) {
+				t.Errorf("%q: spec has %q, the URL has %q", password, spec.Password, got)
+			}
 		}
+	}
+}
+
+func TestAnEmptyPasswordIsAPasswordAndIsNotAsked(t *testing.T) {
+	var asked []string
+
+	options := parse(t, "connect", "postgres", "-U", "u", "--password", "")
+	spec := mustResolve(t, options.Connect, nil)
+
+	if err := GatherPassword(spec, options.Connect, source(nil, nil, "", true, &asked, "typed")); err != nil {
+		t.Fatal(err)
+	}
+
+	if !spec.PasswordSet || spec.Password != "" || len(asked) != 0 {
+		t.Errorf("set %v, password %q, asked %v", spec.PasswordSet, spec.Password, asked)
+	}
+}
+
+func TestThePasswordFlagBeatsTheConfigFileAndEveryOtherPassword(t *testing.T) {
+	var asked []string
+
+	project := &projectcfg.Connection{Driver: "postgres", Host: "h", Username: "app", Password: "from-toml", Database: "d"}
+
+	options := parse(t, "connect", "postgres", "--password", "from-cli")
+	spec := mustResolve(t, options.Connect, project)
+
+	if spec.Password != "from-toml" {
+		t.Fatalf("the file should have been read first: %q", spec.Password)
+	}
+
+	if err := GatherPassword(spec, options.Connect, source(nil, nil, "", true, &asked, "typed")); err != nil {
+		t.Fatal(err)
+	}
+
+	if spec.Password != "from-cli" || len(asked) != 0 {
+		t.Errorf("password %q, asked %v", spec.Password, asked)
+	}
+
+	if got := urlOf(t, spec); got != "postgres://app:from-cli@h/d" || strings.Contains(got, "from-toml") {
+		t.Errorf("%q", got)
+	}
+
+	// Without the flag the file's password is still the one.
+	options = parse(t, "connect", "postgres")
+	spec = mustResolve(t, options.Connect, project)
+
+	if err := GatherPassword(spec, options.Connect, source(nil, nil, "", true, &asked, "typed")); err != nil || spec.Password != "from-toml" {
+		t.Errorf("%v %q", err, spec.Password)
+	}
+}
+
+func TestThePasswordFlagAgainstTheOtherSourcesAndNoPassword(t *testing.T) {
+	var asked []string
+
+	for _, args := range [][]string{
+		{"connect", "postgres", "-W", "x", "--password-env", "E"},
+		{"connect", "postgres", "-W", "x", "--password-file", "/f"},
+		{"connect", "postgres", "-W", "x", "--password-stdin"},
+		{"connect", "postgres", "-W", "x", "--no-password"},
+	} {
+		options := parse(t, args...)
+		spec := mustResolve(t, options.Connect, nil)
+
+		err := GatherPassword(spec, options.Connect, source(nil, nil, "", true, &asked, "typed"))
+		if err == nil {
+			t.Errorf("%v worked", args)
+		} else if strings.Contains(err.Error(), "x") && strings.Contains(err.Error(), "=x") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestWithoutThePasswordFlagTheHiddenPromptIsStillUsed(t *testing.T) {
+	var asked []string
+
+	options := parse(t, "connect", "postgres", "-H", "h", "-U", "app")
+	spec := mustResolve(t, options.Connect, nil)
+
+	if err := GatherPassword(spec, options.Connect, source(nil, nil, "", true, &asked, "typed-at-prompt")); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(asked) != 1 || spec.Password != "typed-at-prompt" || !strings.Contains(urlOf(t, spec), "typed-at-prompt") {
+		t.Errorf("asked %v, password %q", asked, spec.Password)
+	}
+}
+
+func TestPasswordFlagIsForTheConnectCommand(t *testing.T) {
+	for _, args := range [][]string{{"--password", "x"}, {"-W", "x"}} {
+		if err := parseErr(t, args...); !strings.Contains(err.Error(), "connect command") || strings.Contains(err.Error(), "=x") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+func TestThePasswordIsNeverInWhatIsPrinted(t *testing.T) {
+	const password = "hunter2-very-secret"
+
+	options := parse(t, "connect", "postgres", "-H", "h", "-U", "u", "-d", "d", "--password", password)
+
+	// A Connect, an Options and the Spec are printed by the %v family.
+	var printed []string
+
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		printed = append(printed, fmt.Sprintf(verb, options.Connect), fmt.Sprintf(verb, options), fmt.Sprintf(verb, &options.Connect))
+	}
+
+	spec := mustResolve(t, options.Connect, nil)
+	if err := GatherPassword(spec, options.Connect, PasswordSource{}); err != nil {
+		t.Fatal(err)
+	}
+
+	printed = append(printed, spec.Redacted())
+
+	connection, err := spec.Connection(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	address := connection.URL
+
+	if !strings.Contains(address, password) {
+		t.Fatal("the driver does not get the password")
+	}
+
+	// What can reach a screen or a log goes through Scrub or RedactURL.
+	printed = append(printed,
+		secret.RedactURL(address),
+		secret.Scrub("could not connect to database "+address+": password authentication failed", password),
+		secret.Scrub("dsn: user=u password="+password, password),
+	)
+
+	for _, text := range printed {
+		if strings.Contains(text, password) {
+			t.Errorf("the password is in %q", text)
+		}
+	}
+
+	if got := fmt.Sprintf("%v", options.Connect); !strings.Contains(got, secret.Mask) {
+		t.Errorf("a Connect with a password does not say so: %q", got)
+	}
+}
+
+func TestAWrongFlagAfterThePasswordDoesNotEchoIt(t *testing.T) {
+	var output bytes.Buffer
+
+	_, err := Parse([]string{"connect", "postgres", "--password", "hunter2", "--nope"}, "sql-no-more", &output)
+	if err == nil {
+		t.Fatal("worked")
+	}
+
+	if strings.Contains(err.Error(), "hunter2") || strings.Contains(output.String(), "hunter2") {
+		t.Errorf("echoed: %v / %s", err, output.String())
 	}
 }
 

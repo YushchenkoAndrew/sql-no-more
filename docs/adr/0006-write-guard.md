@@ -1,6 +1,6 @@
 # 0006. Asking before a statement that can do damage
 
-Status: accepted. Implemented as roadmap item R18.
+Status: accepted. Implemented.
 
 ## Context
 

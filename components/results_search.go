@@ -198,6 +198,8 @@ func (table *ResultsTable) Draw(screen tcell.Screen) {
 		table.columnView.forgetShown()
 	}
 
+	table.restyleVisible()
+
 	table.surface.start(screen, table)
 	table.Table.Draw(&table.surface)
 	table.surface.active = false

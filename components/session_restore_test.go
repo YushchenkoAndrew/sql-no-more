@@ -96,7 +96,7 @@ func retireSessionApp() {
 // reading of the metadata of a table ends on a goroutine of its own, which looks
 // at the application, and another application made by the next test would be
 // written under it.
-func onLoop(t *testing.T, home *Home, fn func()) {
+func onLoop(t testing.TB, home *Home, fn func()) {
 	t.Helper()
 
 	sessionAppMu.Lock()

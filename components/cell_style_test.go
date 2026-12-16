@@ -195,10 +195,11 @@ func TestSemanticColorsAreReadableOnEveryRowOfEveryTheme(t *testing.T) {
 				// stands for the terminal, and the tint of the row of the cursor
 				// can sit in the middle of the scale, where no one color has
 				// the full contrast on it and on the plain rows too. The best one
-				// is given then (4.0 or more on every theme here).
-				need := app.MinTextContrast - 0.01
+				// is given then. On the rows the marks are meant to be quiet, so they
+				// are asked for the contrast of muted text.
+				need := app.MutedTextContrast - 0.01
 				if transparent {
-					need = 4.0
+					need = 3.0
 				}
 
 				for _, background := range rowBackgrounds() {
@@ -273,5 +274,42 @@ func TestTheMarkOfAnEmptyStringIsNotSearched(t *testing.T) {
 	// marks of the mark can not be lit by a search for a quote.
 	if strings.Contains(cellText(table.GetCell(1, 0)), "'") {
 		t.Fatal("the mark is searchable")
+	}
+}
+
+func TestNullIsQuieterThanItWasAndNotLouderThanTheTextOnEveryTheme(t *testing.T) {
+	// worst is the contrast on the row where the color reads least: a color has
+	// to read there, so that is the strength it has to have.
+	worst := func(color tcell.Color) float64 {
+		least := 1000.0
+
+		for _, background := range rowBackgrounds() {
+			if background.Hex() >= 0 {
+				least = min(least, app.ContrastRatio(color, background))
+			}
+		}
+
+		return least
+	}
+
+	for _, name := range app.ThemePresetNames() {
+		withTheme(t, name, false)
+
+		if tableBaseColor().Hex() < 0 {
+			continue
+		}
+
+		null := semanticColor(cellmark.IsNull)
+		loud := app.ReadableOn(app.Styles.JSONNullColor, tview.Styles.PrimaryTextColor, app.MinTextContrast, rowBackgrounds()...)
+
+		if got, was := worst(null), worst(loud); got > was+0.01 {
+			t.Errorf("theme %s: NULL reads %.2f at its least, and did %.2f", name, got, was)
+		}
+
+		if tview.Styles.PrimaryTextColor.Hex() >= 0 {
+			if got, text := worst(null), worst(tview.Styles.PrimaryTextColor); got > max(text, app.MutedTextContrast)+0.05 {
+				t.Errorf("theme %s: NULL (%.2f) is louder than the text (%.2f)", name, got, text)
+			}
+		}
 	}
 }

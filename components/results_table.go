@@ -25,6 +25,9 @@ type ResultsTableState struct {
 	// selectionQuiet says that the table does not have the focus, so the cell of
 	// the cursor is drawn quietly (see cell_style.go).
 	selectionQuiet bool
+	// restyle is how the rows are to be drawn after the last change of focus, and
+	// which of them already are (see results_restyle.go).
+	restyle restylePlan
 	// sortedColumn and sortedDirection are the column and the direction the rows
 	// were last sorted by, as the person chose them (currentSort is the SQL).
 	sortedColumn, sortedDirection string
@@ -60,11 +63,14 @@ type ResultsTableState struct {
 	editorResultAvailable bool
 	// openPlanWhenReady says that the query of this tab is an EXPLAIN that the
 	// key E asked for: the tree of its plan opens when it has run.
-	openPlanWhenReady      bool
-	markedRows             map[int]bool
-	rangeAnchor            int
-	rangeEnd               int
-	rangeCells             map[int][]rowCellPresentation
+	openPlanWhenReady bool
+	markedRows        map[int]bool
+	rangeAnchor       int
+	rangeEnd          int
+	rangeCells        map[int][]rowCellPresentation
+	// rangeFrom and rangeTo are the rows rangeCells has: the rows of the range as
+	// it was last drawn (see previewRowRange).
+	rangeFrom, rangeTo     int
 	isEditing              bool
 	isFiltering            bool
 	isLoading              bool
@@ -380,6 +386,11 @@ func (table *ResultsTable) AddRows(rows [][]string) {
 // the place of their rows; rows[0] is the header. The rows before first are
 // not touched, so more rows can be added to a table that is shown.
 func (table *ResultsTable) addRowsFrom(rows [][]string, first int) {
+	if first == 0 {
+		// The cells are made again, in the style they are made in.
+		table.forgetRestyle()
+	}
+
 	var marked []bool
 	if len(rows) > 0 {
 		marked = table.foreignKeyMarkedColumns(len(rows[0]))
@@ -449,43 +460,41 @@ func (table *ResultsTable) UpdateRows(rows [][]string) {
 
 func (table *ResultsTable) UpdateRowsColor(headerColor tcell.Color, rowColor tcell.Color) {
 	columns := table.GetColumnCount()
-	marked := table.foreignKeyMarkedColumns(columns)
+	count := table.GetRowCount()
 
-	// The styles do not change from cell to cell; they were made again for
-	// each of them.
-	plain := tcell.StyleDefault
-	underlined := tcell.StyleDefault.Underline(true)
-	quiet := table.state.selectionQuiet
+	plan := &table.state.restyle
+	seen := plan.seen
 
-	for i := 0; i < table.GetRowCount(); i++ {
-		for j := 0; j < columns; j++ {
-			cell := table.GetCell(i, j)
-			if i == 0 && headerColor != 0 {
-				if table.shouldShowForeignKeyHeaderMarker(j) {
-					cell.SetStyle(tcell.StyleDefault.Bold(true).Underline(true))
-					cell.SetTextColor(headerColor)
-				} else {
-					cell.SetStyle(tcell.StyleDefault.Bold(true))
-					cell.SetTextColor(headerColor)
-				}
-
-				continue
-			}
-
-			cellReference := cell.GetReference()
-
-			switch {
-			case isMarkerReference(cellReference) && (cell.BackgroundColor != app.Styles.TableDeleteColor && cell.BackgroundColor != app.Styles.TableChangeColor && cell.BackgroundColor != app.Styles.TableInsertColor):
-				styleCell(cell, kindOfReference(cellReference), quiet)
-			case marked[j] && table.foreignKeyCellMarked(i, j, foreignKeyCellNavigable(cell)):
-				cell.SetStyle(underlined)
-				cell.SetTextColor(rowColor)
-			default:
-				cell.SetStyle(plain)
-				cell.SetTextColor(rowColor)
-			}
-		}
+	if cap(seen) < count {
+		seen = make([]uint32, count)
+	} else {
+		seen = seen[:count]
 	}
+
+	*plan = restylePlan{
+		header: headerColor,
+		row:    rowColor,
+		quiet:  table.state.selectionQuiet,
+		marked: table.foreignKeyMarkedColumns(columns),
+		epoch:  plan.epoch + 1,
+		rows:   count,
+		serial: table.state.resultSerial,
+		seen:   seen,
+		valid:  true,
+	}
+
+	// The header is always shown; the rows are put in their style where they can
+	// be seen now, and the others when they come into view (see results_restyle.go).
+	if count > 0 {
+		table.restyleRow(0, plan)
+	}
+
+	table.restyleWanted(func(row int) {
+		if plan.seen[row] != plan.epoch {
+			table.restyleRow(row, plan)
+			plan.seen[row] = plan.epoch
+		}
+	})
 }
 
 func (table *ResultsTable) RemoveHighlightTable() {

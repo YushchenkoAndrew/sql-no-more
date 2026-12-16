@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/jorgerojas26/lazysql/internal/secret"
 )
 
 // ErrHelp is returned by Parse when the help was asked for and was written.
@@ -56,30 +58,16 @@ type Connect struct {
 	// Options are the key=value of --option, in the order they were given.
 	Options []string
 
+	// Password is the password of --password / -W, as it was typed, with no change.
+	// PasswordGiven says that the flag was there, so --password '' is a password
+	// that is empty (no prompt), which is not the same as not giving one.
+	Password      string
+	PasswordGiven bool
+
 	PasswordEnv   string
 	PasswordFile  string
 	PasswordStdin bool
 	NoPassword    bool
-}
-
-// errPasswordFlag is said for --password. The flag is not defined, and the
-// arguments are looked at before the flag package sees them: that package
-// writes the value of a flag it refuses into its message, and this one is a
-// password.
-var errPasswordFlag = errors.New("a password on the command line stays in the history of the shell and shows in the list of processes; " +
-	"use --password-env NAME, --password-file PATH or --password-stdin, or leave it out to be asked")
-
-// isPasswordFlag says that the argument is -password or --password, with or
-// without a value.
-func isPasswordFlag(arg string) bool {
-	name := strings.TrimLeft(arg, "-")
-	if len(arg)-len(name) < 1 || len(arg)-len(name) > 2 {
-		return false
-	}
-
-	name, _, _ = strings.Cut(name, "=")
-
-	return name == "password"
 }
 
 // stringList is a flag that can be given more than once.
@@ -93,8 +81,23 @@ func (list *stringList) Set(value string) error {
 	return nil
 }
 
+// String shows what was asked for without the password: a Connect is printed
+// by %v and %+v in logs and in errors, and the password must not be in them.
+func (c Connect) String() string {
+	password := ""
+	if c.PasswordGiven {
+		password = "password=" + secret.Mask + " "
+	}
+
+	return fmt.Sprintf("{target=%q host=%q port=%q user=%q database=%q options=%d %senv=%q file=%q stdin=%v}",
+		c.Target, c.Host, c.Port, c.User, c.Database, len(c.Options), password, c.PasswordEnv, c.PasswordFile, c.PasswordStdin)
+}
+
+// GoString is String for %#v.
+func (c Connect) GoString() string { return c.String() }
+
 // connectOnlyFlags are the flags that only the connect command takes.
-var connectOnlyFlags = []string{"host", "port", "user", "database", "option", "password-env", "password-file", "password-stdin", "no-password"}
+var connectOnlyFlags = []string{"host", "port", "user", "database", "option", "password", "password-env", "password-file", "password-stdin", "no-password"}
 
 // Parse reads the arguments (without the name of the program). Flags and words
 // can be mixed in any order: `connect postgres --host db -U app` and
@@ -135,20 +138,12 @@ func Parse(args []string, program string, output io.Writer) (*Options, error) {
 
 	set.Var(&driverOptions, "option", "connect: driver option as key=value, e.g. sslmode=require (repeat it for more)")
 	set.Var(&driverOptions, "o", "connect: same as --option")
+	alias(&options.Connect.Password, "W", "password", "connect: the password. It can stay in the history of the shell and show in the list of processes; "+
+		"prefer the config file, --password-env or the prompt")
 	set.StringVar(&options.Connect.PasswordEnv, "password-env", "", "connect: read the password from this environment variable")
 	set.StringVar(&options.Connect.PasswordFile, "password-file", "", "connect: read the password from the first line of this file")
 	set.BoolVar(&options.Connect.PasswordStdin, "password-stdin", false, "connect: read the password from the first line of the standard input")
 	set.BoolVar(&options.Connect.NoPassword, "no-password", false, "connect: do not ask for a password")
-
-	for _, arg := range args {
-		if arg == "--" {
-			break
-		}
-
-		if isPasswordFlag(arg) {
-			return nil, errPasswordFlag
-		}
-	}
 
 	var words []string
 
@@ -174,6 +169,12 @@ func Parse(args []string, program string, output io.Writer) (*Options, error) {
 
 	options.Connect.Options = []string(driverOptions)
 
+	set.Visit(func(f *flag.Flag) {
+		if f.Name == "password" || f.Name == "W" {
+			options.Connect.PasswordGiven = true
+		}
+	})
+
 	if err := options.placeWords(words); err != nil {
 		return nil, err
 	}
@@ -191,6 +192,10 @@ func Parse(args []string, program string, output io.Writer) (*Options, error) {
 			if given[name] || (name == "option" && given["o"]) {
 				return nil, fmt.Errorf("--%s is for the connect command: sql-no-more connect <driver> --%s ...", name, name)
 			}
+		}
+
+		if given["W"] {
+			return nil, errors.New("-W is for the connect command: sql-no-more connect <driver> -W ...")
 		}
 
 		for _, short := range []string{"H", "p", "U", "d"} {
@@ -236,9 +241,9 @@ func Usage(output io.Writer, program string, set *flag.FlagSet) {
 	fmt.Fprintln(output, "")
 	fmt.Fprintf(output, "Usage:\n  %s [options] [connection_url]\n  %s [options] connect [driver | name] [connect options]\n\n", program, program)
 	fmt.Fprintln(output, "  connection_url   database URL to connect to. Omit to start in picker mode")
-	fmt.Fprintln(output, "  connect          open a connection from its parts; the password is asked for, or read")
-	fmt.Fprintln(output, "                   from --password-env, --password-file or --password-stdin")
-	fmt.Fprintln(output, "                   (a password is never taken from an option: it would stay in the shell history)")
+	fmt.Fprintln(output, "  connect          open a connection from its parts. The password is asked for, or comes from")
+	fmt.Fprintln(output, "                   --password / -W (it can stay in the shell history and show in `ps`),")
+	fmt.Fprintln(output, "                   --password-env, --password-file, --password-stdin or the config file")
 	fmt.Fprintln(output, "  driver           postgres, mysql, sqlite, sqlserver or clickhouse")
 	fmt.Fprintln(output, "  name             a connection of the config files (its `name`)")
 	fmt.Fprintln(output, "")

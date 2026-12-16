@@ -13,11 +13,11 @@ import (
 	"github.com/jorgerojas26/lazysql/internal/telemetry"
 )
 
-func TestTelemetryPromptDefaultsToEnabled(t *testing.T) {
+func TestTelemetryPromptDefaultsToDisabled(t *testing.T) {
 	var choices []bool
 	modal := newTelemetryModal("https://example.com/v1/events", func(yes bool) { choices = append(choices, yes) })
-	if modal.form.GetButton(0).GetLabel() != "Keep enabled" || modal.form.GetButton(1).GetLabel() != "Disable" {
-		t.Fatal("default must be Keep enabled")
+	if modal.form.GetButton(0).GetLabel() != "Keep disabled" || modal.form.GetButton(1).GetLabel() != "Enable" {
+		t.Fatal("default must be Keep disabled")
 	}
 	if !strings.Contains(modal.text.GetText(true), "every five minutes") {
 		t.Fatal("consent prompt must disclose the five-minute heartbeat interval")
@@ -33,17 +33,17 @@ func TestTelemetryPromptDefaultsToEnabled(t *testing.T) {
 	}
 	modal.Focus(focus)
 	if !modal.form.GetButton(0).HasFocus() {
-		t.Fatal("Keep enabled button is not focused")
+		t.Fatal("Keep disabled button is not focused")
 	}
 	modal.form.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), focus)
 	modal.form.InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone), focus)
-	if len(choices) != 2 || !choices[0] || !choices[1] {
-		t.Fatalf("expected default enabled and Esc enabled, got %v", choices)
+	if len(choices) != 2 || choices[0] || choices[1] {
+		t.Fatalf("expected default disabled and Esc disabled, got %v", choices)
 	}
 }
 
-func TestTelemetryPromptExplicitDisable(t *testing.T) {
-	agreed := true
+func TestTelemetryPromptExplicitEnable(t *testing.T) {
+	agreed := false
 	modal := newTelemetryModal("https://example.com/v1/events", func(yes bool) { agreed = yes })
 	var focus func(tview.Primitive)
 	var current tview.Primitive
@@ -57,11 +57,11 @@ func TestTelemetryPromptExplicitDisable(t *testing.T) {
 	modal.Focus(focus)
 	modal.form.InputHandler()(tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone), focus)
 	if !modal.form.GetButton(1).HasFocus() {
-		t.Fatal("Disable button was not selected")
+		t.Fatal("Enable button was not selected")
 	}
 	modal.form.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), focus)
-	if agreed {
-		t.Fatal("Disable was not accepted")
+	if !agreed {
+		t.Fatal("Enable was not accepted")
 	}
 }
 
@@ -95,7 +95,7 @@ func prepareTelemetryTest(t *testing.T, endpoint, preference string, disabled bo
 
 func TestTelemetryDisclosureGateAndPreferences(t *testing.T) {
 	endpoint := "https://example.com/v1/events"
-	for _, choice := range []string{"default", "escape", "disable"} {
+	for _, choice := range []string{"default", "escape", "enable"} {
 		t.Run(choice, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "telemetry.toml")
 			pages, _, draw := prepareTelemetryTest(t, endpoint, path, false)
@@ -121,11 +121,11 @@ func TestTelemetryDisclosureGateAndPreferences(t *testing.T) {
 				modal.form.GetButton(0).InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { app.App.SetFocus(p) })
 			case "escape":
 				modal.form.InputHandler()(tcell.NewEventKey(tcell.KeyEscape, 0, 0), func(p tview.Primitive) { app.App.SetFocus(p) })
-			case "disable":
+			case "enable":
 				modal.form.GetButton(1).InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { app.App.SetFocus(p) })
 			}
 			enabled, decided, err := telemetry.LoadConsent(path, endpoint)
-			if err != nil || !decided || enabled != (choice != "disable") {
+			if err != nil || !decided || enabled != (choice == "enable") {
 				t.Fatalf("preference: %v %v %v", enabled, decided, err)
 			}
 			if pages.HasPage("telemetry-consent") {
@@ -195,7 +195,7 @@ func TestTelemetryPreferenceWriteFailureStaysOff(t *testing.T) {
 	if err := os.WriteFile(parent, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	modal.form.GetButton(0).InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { app.App.SetFocus(p) })
+	modal.form.GetButton(1).InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, 0), func(p tview.Primitive) { app.App.SetFocus(p) })
 	if !strings.Contains(modal.text.GetText(true), "Telemetry remains off") || modal.form.GetButton(0).GetLabel() != "OK" {
 		t.Fatal("write failure did not fail closed")
 	}

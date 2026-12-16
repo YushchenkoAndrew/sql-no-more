@@ -145,11 +145,19 @@ func semanticColor(kind cellmark.Kind) tcell.Color {
 
 	switch kind {
 	case cellmark.IsNull:
-		// The color of the null of the JSON viewer: the same word, the same color.
+		// The color of the null of the JSON viewer, with part of its strength taken
+		// off toward the table: the same word, the same hue, and it does not stand
+		// out from the values around it.
 		color = app.Styles.JSONNullColor
 		if color.Hex() < 0 {
 			color = app.Styles.InverseTextColor
 		}
+
+		color = app.BlendColors(color, tableBaseColor(), nullMuting)
+
+		// and never louder than the text of the table itself.
+		ceiling := app.ContrastRatio(primary, tableBaseColor())
+		color = app.LimitContrast(color, tableBaseColor(), max(ceiling, app.MutedTextContrast), tableBaseColor())
 	case cellmark.IsEmpty:
 		// The text, quieter: it is a mark, not a value.
 		color = app.BlendColors(primary, tableBaseColor(), 0.4)
@@ -157,8 +165,13 @@ func semanticColor(kind cellmark.Kind) tcell.Color {
 		color = app.Styles.InverseTextColor
 	}
 
-	return app.ReadableOn(color, primary, app.MinTextContrast, rowBackgrounds()...)
+	return app.ReadableOn(color, primary, app.MutedTextContrast, rowBackgrounds()...)
 }
+
+// nullMuting is the share of the table's own color that is mixed into the color
+// of NULL (0 is the color of the JSON viewer, 1 is the table). 0.45 is the
+// quietest that keeps it readable on the themes that were looked at.
+const nullMuting = 0.45
 
 // semanticStyle is the style of the face of a cell that is NULL, empty or
 // DEFAULT, on a row that is not the cell of the cursor.

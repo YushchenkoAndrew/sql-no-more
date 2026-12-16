@@ -94,3 +94,28 @@ func TestReadableOnGivesTheBestWhenNoColorReadsOnEveryBackground(t *testing.T) {
 		t.Fatal("no color was given")
 	}
 }
+
+func TestLimitContrastTakesStrengthOutByAsLittleAsItTakes(t *testing.T) {
+	white, black := tcell.NewRGBColor(255, 255, 255), tcell.NewRGBColor(0, 0, 0)
+
+	// Already quiet: unchanged.
+	grey := tcell.NewRGBColor(0x60, 0x60, 0x60)
+	if got := LimitContrast(grey, black, 21, black); got != grey {
+		t.Errorf("changed a color that was quiet enough: %v", got)
+	}
+
+	// White on black is 21; asked for 5, it must end at 5 or a little less, and not at black.
+	got := LimitContrast(white, black, 5, black)
+	if ratio := ContrastRatio(got, black); ratio > 5.0+1e-6 || ratio < 4.5 {
+		t.Errorf("ratio %.2f", ratio)
+	}
+
+	// A color with no value, or a background with none, is given back.
+	if got := LimitContrast(tcell.ColorDefault, black, 3, white); got != tcell.ColorDefault {
+		t.Error("the default color was changed")
+	}
+
+	if got := LimitContrast(white, black, 3, tcell.ColorDefault); got != white {
+		t.Error("a color was changed against a background that is not known")
+	}
+}

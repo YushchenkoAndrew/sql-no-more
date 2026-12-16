@@ -31,12 +31,13 @@ func newTelemetryModal(endpoint string, done func(bool)) *telemetryPrompt {
 			"No cookies or device metadata.\n\n"+
 			"Counts cover release, startup mode, distribution, database engine, read-only usage, features and coarse connection failures. "+
 			"Feature counts are sent every five minutes to:\n%s\n\n"+
-			"Keep enabled is the default; Esc also keeps it enabled. Disable later with --no-telemetry or global telemetry.toml.\n\n"+
+			"Telemetry is OFF by default: nothing is sent unless you choose Enable. Esc also keeps it disabled. "+
+			"Change it later in the global telemetry.toml; --no-telemetry always wins.\n\n"+
 			"The host sees your IP during delivery; only aggregates are stored (30-day retention target). "+
 			"Details: docs/telemetry.md in the repository.\n\n"+
 			"Up/Down: scroll. Tab: choose. Enter: confirm.", endpoint))
-	form := tview.NewForm().AddButton("Keep enabled", func() { done(true) }).AddButton("Disable", func() { done(false) }).
-		SetButtonsAlign(tview.AlignCenter).SetCancelFunc(func() { done(true) })
+	form := tview.NewForm().AddButton("Keep disabled", func() { done(false) }).AddButton("Enable", func() { done(true) }).
+		SetButtonsAlign(tview.AlignCenter).SetCancelFunc(func() { done(false) })
 	form.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
 		case tcell.KeyUp, tcell.KeyDown, tcell.KeyPgUp, tcell.KeyPgDn, tcell.KeyHome, tcell.KeyEnd:
@@ -124,7 +125,7 @@ func PrepareTelemetry(pages *tview.Pages, endpoint, version, preferencePath stri
 		app.App.SetFocus(modal)
 		app.App.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 			if event.Key() == tcell.KeyCtrlC {
-				finish(true, true)
+				finish(false, true)
 				return nil
 			}
 			// Async database loads must not redirect consent keystrokes to SQL.

@@ -13,7 +13,7 @@ import (
 )
 
 // editorHome is a home page with a tree (shop > users, a table) and no tabs.
-func editorHome(t *testing.T) *Home {
+func editorHome(t testing.TB) *Home {
 	t.Helper()
 
 	// The home page puts some of its pages on the main one.
@@ -45,7 +45,7 @@ func editorHome(t *testing.T) *Home {
 func ctrl(key tcell.Key) *tcell.EventKey { return tcell.NewEventKey(key, 0, tcell.ModCtrl) }
 
 // press sends a key to the home page, as the application does, on its event loop.
-func press(t *testing.T, home *Home, event *tcell.EventKey) *tcell.EventKey {
+func press(t testing.TB, home *Home, event *tcell.EventKey) *tcell.EventKey {
 	t.Helper()
 
 	var result *tcell.EventKey
@@ -56,14 +56,14 @@ func press(t *testing.T, home *Home, event *tcell.EventKey) *tcell.EventKey {
 }
 
 // inTree puts the keyboard in the tree, as Ctrl-H does.
-func inTree(t *testing.T, home *Home) {
+func inTree(t testing.TB, home *Home) {
 	t.Helper()
 
 	onLoop(t, home, home.focusLeftWrapper)
 }
 
 // onResults puts the keyboard on the results of the tab in front, not in its editor.
-func onResults(t *testing.T, home *Home) {
+func onResults(t testing.TB, home *Home) {
 	t.Helper()
 
 	onLoop(t, home, func() {

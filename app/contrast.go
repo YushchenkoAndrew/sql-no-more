@@ -10,6 +10,11 @@ import (
 // read without effort (WCAG AA for normal text).
 const MinTextContrast = 4.5
 
+// MutedTextContrast is the least contrast of text that is meant to stand back
+// (the marks of NULL and of an empty string on the rows): it reads, and it is
+// not as loud as the text. Under the cursor MinTextContrast is kept.
+const MutedTextContrast = 3.5
+
 // ContrastRatio is the contrast between two colors, from 1 (the same) to 21
 // (black on white). A color that has no value (the default color of the
 // terminal) cannot be measured and gives 1.
@@ -100,3 +105,25 @@ var (
 	readableLight = tcell.NewRGBColor(0xFA, 0xFB, 0xFF)
 	readableDark  = tcell.NewRGBColor(0x10, 0x12, 0x1A)
 )
+
+// LimitContrast takes strength out of color, by mixing it toward the color
+// toward, until it has no more than maxRatio of contrast against background; by
+// as little as it takes. A color that is quiet enough already, or that cannot be
+// measured, is given as it is.
+func LimitContrast(color, toward tcell.Color, maxRatio float64, background tcell.Color) tcell.Color {
+	if color.Hex() < 0 || toward.Hex() < 0 || background.Hex() < 0 || ContrastRatio(color, background) <= maxRatio {
+		return color
+	}
+
+	low, high := 0.0, 1.0
+	for range 12 {
+		middle := (low + high) / 2
+		if ContrastRatio(BlendColors(color, toward, middle), background) <= maxRatio {
+			high = middle
+		} else {
+			low = middle
+		}
+	}
+
+	return BlendColors(color, toward, high)
+}

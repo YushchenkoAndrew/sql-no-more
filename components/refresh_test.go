@@ -270,6 +270,25 @@ func waitForForeignKeyMetadata(t *testing.T, table *ResultsTable) {
 	t.Fatalf("timed out waiting for Foreign Keys metadata to apply")
 }
 
+// waitUntilNotLoading says whether the table stopped loading within a few seconds,
+// reading it on the event loop.
+func waitUntilNotLoading(table *ResultsTable) bool {
+	deadline := time.Now().Add(3 * time.Second)
+
+	for time.Now().Before(deadline) {
+		loading := make(chan bool, 1)
+		App.QueueUpdate(func() { loading <- table.GetIsLoading() })
+
+		if !<-loading {
+			return true
+		}
+
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	return false
+}
+
 func startRefreshApplication(t *testing.T, table *ResultsTable) func() {
 	t.Helper()
 	screen := tcell.NewSimulationScreen("UTF-8")
@@ -373,7 +392,10 @@ func TestRefreshPreservesUnrelatedPendingMetadata(t *testing.T) {
 	if !table.isForeignKeyColumn("user_id") {
 		t.Fatal("pending Foreign Keys result did not enable Foreign Key Jump")
 	}
-	if table.GetIsLoading() {
+	// The end of the loading is queued on the event loop by another goroutine,
+	// so it is looked at on the loop, until it has come (and not from here, which
+	// is a race with that goroutine).
+	if !waitUntilNotLoading(table) {
 		t.Fatal("metadata Refresh left the table loading")
 	}
 	if target, ok := table.getForeignKeyJumpTarget("user_id"); !ok || target.ReferencedTable != "users" || target.ReferencedColumn != "id" {

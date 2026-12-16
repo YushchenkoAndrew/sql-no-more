@@ -99,15 +99,18 @@ sql-no-more -c ./my.toml         # exactly this config file (an error if it is m
 sql-no-more --no-config          # no project file (.sql-no-more.toml)
 sql-no-more --theme nord         # a theme for this run
 sql-no-more connect postgres -H localhost -p 5432 -U app -d focal   # asks for the password
+sql-no-more connect postgres -H 192.168.0.106 -U root -d focal -W 'my secret'   # a password as an argument
 sql-no-more connect sqlite --database ./database.db
 sql-no-more connect focal        # a connection by its name
 sql-no-more postgres://app@localhost/focal   # a URL, as always
 ```
 
 A project can keep its connection in `.sql-no-more.toml` (`[connection]`, `[connection.options]`, `[ui]`),
-found from the current directory upwards, and open it with `sql-no-more connect`. The password is never an
-argument: it is asked for, or read with `--password-env`, `--password-file` or `--password-stdin`. A password
-written in the file is allowed, with a warning not to commit it (`password = "${env:NAME}"` keeps it out).
+found from the current directory upwards, and open it with `sql-no-more connect`. The password is asked for
+(hidden), or comes from `--password` / `-W` (it can stay in the shell history and show in `ps`: use the file,
+`--password-env` or the prompt if that matters), `--password-env`, `--password-file` or `--password-stdin`;
+the command line wins over the file. A password written in the file is allowed, with a warning not to commit
+it (`password = "${env:NAME}"` keeps it out).
 Everything is in [docs/configuration.md](docs/configuration.md#the-project-file).
 
 | Step | Keys |

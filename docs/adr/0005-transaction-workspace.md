@@ -1,6 +1,6 @@
 # 0005. A transaction on a connection of its own
 
-Status: accepted. Implemented as roadmap item R16.
+Status: accepted. Implemented.
 
 ## Context
 
