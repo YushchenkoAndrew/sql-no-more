@@ -412,3 +412,20 @@ func TestForeignKeyJumpDefaultBinding(t *testing.T) {
 		t.Errorf("expected Enter to resolve to ForeignKeyJump, got %s", got)
 	}
 }
+
+// Ctrl-/ comments a line in the editor and shows the CREATE TABLE in the tree; it does
+// not open the query history (F4 does).
+func TestCtrlSlashDoesNotOpenTheQueryHistory(t *testing.T) {
+	event := tcell.NewEventKey(tcell.KeyCtrlUnderscore, 0, tcell.ModNone)
+	f4 := tcell.NewEventKey(tcell.KeyF4, 0, tcell.ModNone)
+
+	for _, group := range []string{HomeGroup, QueryHistoryGroup, TreeGroup} {
+		if Keymaps.Group(group).Resolve(event) == cmd.ToggleQueryHistory {
+			t.Errorf("Ctrl-/ still toggles the query history in %q", group)
+		}
+	}
+
+	if Keymaps.Group(HomeGroup).Resolve(f4) != cmd.ToggleQueryHistory {
+		t.Error("F4 no longer toggles the query history")
+	}
+}

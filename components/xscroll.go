@@ -407,7 +407,90 @@ func (table *ResultsTable) settleScroll() {
 }
 
 // scrollSidewaysChars moves the view by characters, to the right when
-// positive.
+// positive. The cursor goes with it: when the view moves away from the cursor,
+// the cursor goes to the column that is nearest in the view, so what the keys act
+// on is always something that can be seen.
 func (table *ResultsTable) scrollSidewaysChars(delta int) {
 	table.scrollX = max(table.scrollX+delta, 0)
+	table.keepCursorInView()
+}
+
+// keepCursorInView puts the cursor on a column that is in the view, when it is
+// not. It uses the columns as they were at the last draw.
+func (table *ResultsTable) keepCursorInView() {
+	if !table.view.valid || len(table.spans) == 0 || table.Table.GetRowCount() == 0 {
+		return
+	}
+
+	x, _, _ := resolveScroll(table.spans, table.scrollX, table.view.width)
+	table.scrollX = x
+
+	row, column := table.Table.GetSelection()
+
+	target := cursorColumnFor(table.spans, x, table.view.width, column)
+	if target == column {
+		return
+	}
+
+	// The draw that follows scrolls to show a column that was chosen with the keys;
+	// this one is in view already, and the view must stay where it was put.
+	table.lastSelected = target
+	table.Select(row, target)
+}
+
+// cursorColumnFor is the column the cursor has to be on when the view starts at x
+// and is width characters wide: the column it is on when that can be seen whole (or
+// is wider than the view and can be seen at all), else the nearest column to it,
+// on the side where the view went, that can.
+func cursorColumnFor(spans []columnSpan, x, width, column int) int {
+	if column < 0 || column >= len(spans) {
+		return column
+	}
+
+	visible := func(c int) bool {
+		span := spans[c]
+		end := span.start + span.width
+
+		if span.width > width {
+			return span.start < x+width && end > x
+		}
+
+		return span.start >= x && end <= x+width
+	}
+
+	if visible(column) {
+		return column
+	}
+
+	// The view went to the right of a column that is on its left, and the other
+	// way around: the nearest column on the way of the view comes first.
+	if spans[column].start < x {
+		for c := column + 1; c < len(spans); c++ {
+			if visible(c) {
+				return c
+			}
+		}
+
+		for c := column - 1; c >= 0; c-- {
+			if visible(c) {
+				return c
+			}
+		}
+
+		return column
+	}
+
+	for c := column - 1; c >= 0; c-- {
+		if visible(c) {
+			return c
+		}
+	}
+
+	for c := column + 1; c < len(spans); c++ {
+		if visible(c) {
+			return c
+		}
+	}
+
+	return column
 }

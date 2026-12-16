@@ -132,7 +132,7 @@ Everything is in [docs/configuration.md](docs/configuration.md#the-project-file)
 | `Ctrl-E` `Ctrl-T` | new editor tab (`Ctrl-T` works from the tree, the results and the editor itself; the tab is empty, independent of the others and has the focus) |
 | `Ctrl-L` in the tree | a new editor tab with a `SELECT` of the table or view under the cursor; the editors that are open are not touched |
 | `F9` | the theme picker (it was `Ctrl-T` before) |
-| mouse wheel | over the results it moves the row by one for a notch and faster for a long spin; sideways (touchpad, or `Ctrl` + wheel) it moves by single characters, not by columns, and gains speed the longer the swipe goes. Every second row of the results is a little darker |
+| mouse wheel | over the results it moves the row by one for a notch and faster for a long spin; sideways (touchpad, or `Ctrl` + wheel) it moves by single characters, not by columns, and gains speed the longer the swipe goes; the cursor moves along to the nearest column that is whole in the view, so it is never out of sight. Every second row of the results is a little darker |
 | `Ctrl-Z` | maximise the window you are in, and put it back with a second press: the tree takes the whole width; in the tabs the tree is hidden and, in an editor tab, the editor or the results takes the whole tab. The JSON and preview popups fill the screen the same way. Moving to another window ends it |
 | `F3` | the object palette: go to a table or view by typing a few of its letters. See [Going to a table by name](#going-to-a-table-by-name) |
 | `F6` | the transaction panel of the SQL editor tab (also from the editor): begin, commit, roll back, and the log of what ran in it. See [Transactions](#transactions-in-the-editor) |
@@ -162,7 +162,7 @@ Everything is in [docs/configuration.md](docs/configuration.md#the-project-file)
 | `l` `h` | open · close a node |
 | `/` · `c` `e` | filter · collapse · expand all |
 | `<` `>` | scroll the tree left · right, to read a long name (a sideways swipe or `Ctrl` / `Shift` + wheel over the tree does the same) |
-| `Ctrl-/` or `D` | open an editor tab with the `CREATE TABLE` of the selected table: all columns, constraints and indexes (PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse). In the tree `Ctrl-/` does this instead of opening the query history |
+| `Ctrl-/` or `D` | open an editor tab with the `CREATE TABLE` of the selected table: all columns, constraints and indexes (PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse). |
 
 **Results**
 

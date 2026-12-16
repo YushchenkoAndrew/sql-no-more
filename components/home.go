@@ -749,13 +749,6 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 		command = commands.NewEditor
 	}
 
-	// Ctrl-/ opens the query history, except in the tree, where it shows the
-	// CREATE TABLE of the selected table.
-	if home.FocusedWrapper == focusedWrapperLeft && command == commands.ToggleQueryHistory &&
-		app.Keymaps.Group(app.TreeGroup).Resolve(event) == commands.ShowCreateTable {
-		return event
-	}
-
 	// A popup (the preview, the JSON viewer) zooms itself with Ctrl-Z.
 	if command == commands.ZoomPane {
 		if _, popup := app.App.GetFocus().(*tview.TextView); popup {
