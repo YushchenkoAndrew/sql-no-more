@@ -225,7 +225,11 @@ func (status *HelpStatus) SetStatusOnYank() {
 	status.UpdateText([]hint{
 		{label: "Cell value", cmd: commands.YankCell},
 		{label: "Row as text", cmd: commands.YankRows},
-		{label: "Format", cmd: commands.YankChoose},
+		{label: "SQL", cmd: commands.YankSQL},
+		{label: "Markdown", cmd: commands.YankMarkdown},
+		{label: "JSON", cmd: commands.YankJSON},
+		{label: "CSV", cmd: commands.YankCSV},
+		{label: "Menu", cmd: commands.YankChoose},
 		{label: "Cancel", cmd: commands.YankCancel},
 	}, app.YankGroup)
 }

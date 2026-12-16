@@ -174,7 +174,8 @@ Everything is in [docs/configuration.md](docs/configuration.md#the-project-file)
 | `Space` · `V` | mark a row · select rows downwards (`Space` marks them all). The marks are what `y` copies |
 | `y w` | copy the value of the cell (an empty string is copied as nothing, `NULL` as `NULL`). Rebind the keys after `y` in `[keymap.yank]` |
 | `y y` | copy the row as text, tab separated (the marked rows, or the selected ones, when there are any) |
-| `y Enter` `Y` | choose how to copy the row, the marked rows or the selected ones: SQL `INSERT`, Markdown, JSON or CSV. Any other key after `y` cancels. With `v` selected, `y` copies the cells at once |
+| `y s` `y m` `y j` `y c` | copy the row, the marked rows or the selected ones as SQL `INSERT`, Markdown, JSON or CSV (the same formats as before, one key after `y`) |
+| `y Enter` `Y` | the menu of all of those. Any other key after `y` cancels. With `v` selected, `y` copies the cells at once |
 | empty and `NULL` | an empty string is drawn as `''` and `NULL` as `NULL`, both in italic and in a colour that reads on every row, on the row of the cursor and under the cursor itself. A cell of spaces is drawn blank. What is copied or exported is the value, never the mark |
 | `p` or `Ctrl-V` | preview the data: an `EXPLAIN` result as a tree (slowest step marked), rows as Markdown; `y` copies it, `w` toggles wrap. `Ctrl-Shift-V` stays the paste of the terminal |
 | `x` | choose the visible columns (saved per table) |

@@ -1,6 +1,7 @@
 package components
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
@@ -42,6 +43,10 @@ func TestYankKeysAreInTheKeymap(t *testing.T) {
 	for key, want := range map[*tcell.EventKey]commands.Command{
 		rune_('w'): commands.YankCell,
 		rune_('y'): commands.YankRows,
+		rune_('s'): commands.YankSQL,
+		rune_('m'): commands.YankMarkdown,
+		rune_('j'): commands.YankJSON,
+		rune_('c'): commands.YankCSV,
 		tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone):  commands.YankChoose,
 		tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone): commands.YankCancel,
 	} {
@@ -117,7 +122,7 @@ func TestAnotherKeyAfterYCancelsTheCopyAndIsNotUsed(t *testing.T) {
 
 	table.beginYank()
 
-	if got := table.tableInputCapture(rune_('j')); got != nil {
+	if got := table.tableInputCapture(rune_('x')); got != nil {
 		t.Fatal("the key after y was passed on")
 	}
 
@@ -155,5 +160,31 @@ func TestYWaitsForTheSecondKeyThroughTheInputCapture(t *testing.T) {
 
 	if table.state.yankPending {
 		t.Fatal("still waiting")
+	}
+}
+
+// The formats that were in the menu are one key after y, and give what the menu gave.
+func TestYThenAFormatKeyCopiesTheRowsInThatFormat(t *testing.T) {
+	for key, want := range map[rune]string{
+		's': "VALUES",
+		'm': "| id | name | note |",
+		'j': `"name": "Alice"`,
+		'c': "id,name,note\n1,Alice,",
+	} {
+		table, copied := yankTable(t)
+		table.beginYank()
+
+		if got := table.tableInputCapture(rune_(key)); got != nil {
+			t.Fatalf("y %c was passed on", key)
+		}
+
+		if !strings.Contains(*copied, want) {
+			t.Errorf("y %c copied %q, want it to hold %q", key, *copied, want)
+		}
+
+		menu, err := table.formatCopyRows(1, map[rune]string{'s': "SQL", 'm': "Markdown", 'j': "JSON", 'c': "CSV"}[key])
+		if err != nil || menu != *copied {
+			t.Errorf("y %c copied %q, the menu gives %q (%v)", key, *copied, menu, err)
+		}
 	}
 }

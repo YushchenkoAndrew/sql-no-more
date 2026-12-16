@@ -190,6 +190,11 @@ const (
 	YankRows
 	YankChoose
 	YankCancel
+	// The formats of the rows, straight after y: y s, y m, y j, y c.
+	YankSQL
+	YankMarkdown
+	YankJSON
+	YankCSV
 )
 
 func (c Command) String() string {
@@ -492,6 +497,14 @@ func (c Command) String() string {
 		return "YankChoose"
 	case YankCancel:
 		return "YankCancel"
+	case YankSQL:
+		return "YankSQL"
+	case YankMarkdown:
+		return "YankMarkdown"
+	case YankJSON:
+		return "YankJSON"
+	case YankCSV:
+		return "YankCSV"
 	}
 
 	return "Unknown"
