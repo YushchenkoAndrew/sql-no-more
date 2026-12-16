@@ -43,7 +43,7 @@ a password does not have to be in the file. Other `${...}` text is left as it is
 | `JSONViewerWordWrap` | `true` | The JSON viewer wraps long lines (`w` toggles it). |
 | `MaxCellWidth` | `32` | Widest a column of the results is, in columns of the screen. A longer value ends in an ellipsis. `0` is no limit. |
 | `DisableAutoColumnWidth` | `false` | `true`: columns are not sized from their content. |
-| `query_parameters` | `true` | Ask for the values of the `$1`, `?`, `:name` and `@name` of a query of the editor before it runs, and send them apart from the query (see [Query values](../README.md#query-values-parameters)). `false`: every query is sent as it is. |
+| `query_parameters` | `true` | Ask for the values of the `$1`, `?`, `:name` and `@name` of a query of the editor before it runs, and send them apart from the query (see [Query values](../README.md#query-values-parameters)). `false`: every query is sent as it is, and a `-- [PARAMS]` comment is only a comment. |
 | `snapshots_per_tab` | `5` | How many snapshots of results (`m`) each tab keeps; the oldest is dropped for a new one. |
 | `snapshot_memory_mb` | `32` | Memory the snapshots of one tab may take together, in MB. A result larger than this is not kept, and the message says so. |
 | `snapshot_previous_results` | `false` | `true`: when a query of the editor is about to replace the rows on the screen, they are kept as a snapshot first (the same snapshots as `m`, with the same two limits above), so `M` can compare the new result with the one before without pressing `m` first. A result with no rows, a plan, one that was still loading, and one that is already a snapshot are not kept. |

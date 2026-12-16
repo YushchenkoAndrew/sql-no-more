@@ -349,7 +349,10 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'G'}, Cmd: cmd.GotoBottom, Description: "Last field"},
 		},
 		ParamsGroup: {
-			Bind{Key: Key{Code: tcell.KeyEnter}, Cmd: cmd.ParamRun, Description: "Run the query with these values"},
+			Bind{Key: Key{Code: tcell.KeyEnter, Mod: tcell.ModAlt}, Cmd: cmd.ParamRun, Description: "Run the query with these values (Alt-Enter; Ctrl-Enter always does)"},
+			Bind{Key: Key{Code: tcell.KeyCtrlJ}, Cmd: cmd.ParamRun, Description: "Run the query with these values (Ctrl-Enter, in terminals that send it as Ctrl-J)"},
+			Bind{Key: Key{Code: tcell.KeyF5}, Cmd: cmd.ParamRun, Description: "Run the query with these values"},
+			Bind{Key: Key{Code: tcell.KeyCtrlR}, Cmd: cmd.ParamRun, Description: "Run the query with these values"},
 			Bind{Key: Key{Code: tcell.KeyTab}, Cmd: cmd.ParamNext, Description: "Next value"},
 			Bind{Key: Key{Code: tcell.KeyDown}, Cmd: cmd.ParamNext, Description: "Next value"},
 			Bind{Key: Key{Code: tcell.KeyBacktab}, Cmd: cmd.ParamPrev, Description: "Previous value"},

@@ -38,7 +38,20 @@ func (table *ResultsTable) refusedByReadOnly(query string) bool {
 // place of the text of the query, which stays what the history, the export and
 // the plan work from. It must not be called on the goroutine of the screen.
 func (table *ResultsTable) dispatchEditorQuery(query string, bound *params.Bound) {
-	isSelect := queryReturnsRows(query, table.DBDriver.GetProvider())
+	table.dispatchEditorRun(query, bound, nil)
+}
+
+// dispatchEditorRun is dispatchEditorQuery for a script too: lead are the
+// statements that run first, each with its own values (a script whose statements
+// have a [PARAMS] comment each), and bound is the last one, which gives the result.
+func (table *ResultsTable) dispatchEditorRun(query string, bound *params.Bound, lead []params.Bound) {
+	// What the result is depends on the statement that gives it.
+	routing := query
+	if len(lead) > 0 && bound != nil {
+		routing = bound.SQL
+	}
+
+	isSelect := queryReturnsRows(routing, table.DBDriver.GetProvider())
 
 	// The transaction it runs in is decided here, where it is known that it is
 	// still open.
@@ -81,6 +94,7 @@ func (table *ResultsTable) dispatchEditorQuery(query string, bound *params.Bound
 		run.tx = tx
 		if bound != nil {
 			run.bound, run.sql, run.args = true, bound.SQL, bound.Args
+			run.lead = lead
 		}
 	})
 
@@ -99,8 +113,12 @@ type editorStreamFunc func(ctx context.Context, database, query string, maxRows 
 // placeholders of the driver.
 func (table *ResultsTable) editorStreamer(run *editorQueryRun) (editorStreamFunc, bool) {
 	if run != nil && run.tx != nil {
-		return func(ctx context.Context, _, query string, maxRows int, onBatch func(drivers.QueryBatch) error) (drivers.QueryStreamResult, error) {
+		return func(ctx context.Context, database, query string, maxRows int, onBatch func(drivers.QueryBatch) error) (drivers.QueryStreamResult, error) {
 			if run.bound {
+				if err := table.runLeadingStatements(ctx, run, database); err != nil {
+					return drivers.QueryStreamResult{}, err
+				}
+
 				return run.tx.Stream(ctx, run.sql, run.args, maxRows, onBatch)
 			}
 
@@ -115,6 +133,10 @@ func (table *ResultsTable) editorStreamer(run *editorQueryRun) (editorStreamFunc
 		}
 
 		return func(ctx context.Context, database, _ string, maxRows int, onBatch func(drivers.QueryBatch) error) (drivers.QueryStreamResult, error) {
+			if err := table.runLeadingStatements(ctx, run, database); err != nil {
+				return drivers.QueryStreamResult{}, err
+			}
+
 			return streamer.StreamBoundQuery(ctx, database, run.sql, run.args, maxRows, onBatch)
 		}, true
 	}
@@ -134,6 +156,10 @@ var errNoValuesForDriver = errors.New("this database connection cannot run a que
 func (table *ResultsTable) executeEditorStatement(ctx context.Context, run *editorQueryRun, query string) (string, error) {
 	if run != nil && run.tx != nil {
 		if run.bound {
+			if err := table.runLeadingStatements(ctx, run, run.database); err != nil {
+				return "", err
+			}
+
 			return run.tx.Exec(ctx, run.sql, run.args)
 		}
 
@@ -144,6 +170,10 @@ func (table *ResultsTable) executeEditorStatement(ctx context.Context, run *edit
 		executor, ok := table.DBDriver.(drivers.BoundStatementExecutor)
 		if !ok {
 			return "", errNoValuesForDriver
+		}
+
+		if err := table.runLeadingStatements(ctx, run, run.database); err != nil {
+			return "", err
 		}
 
 		return executor.ExecuteBoundDMLStatement(ctx, run.database, run.sql, run.args)

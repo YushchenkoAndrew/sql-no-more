@@ -93,7 +93,9 @@ func TestParamsGroupKeys(t *testing.T) {
 	}
 
 	for key, want := range map[tcell.Key]cmd.Command{
-		tcell.KeyEnter:   cmd.ParamRun,
+		tcell.KeyCtrlJ:   cmd.ParamRun,
+		tcell.KeyF5:      cmd.ParamRun,
+		tcell.KeyCtrlR:   cmd.ParamRun,
 		tcell.KeyTab:     cmd.ParamNext,
 		tcell.KeyBacktab: cmd.ParamPrev,
 		tcell.KeyCtrlY:   cmd.ParamKind,
@@ -102,6 +104,15 @@ func TestParamsGroupKeys(t *testing.T) {
 		if got := Keymaps.Group(ParamsGroup).Resolve(tcell.NewEventKey(key, 0, tcell.ModNone)); got != want {
 			t.Errorf("%v resolves to %v, want %v", key, got, want)
 		}
+	}
+
+	// Enter is a line break in a value, so it is not a key that runs; Alt-Enter is.
+	if got := Keymaps.Group(ParamsGroup).Resolve(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone)); got == cmd.ParamRun {
+		t.Errorf("a plain Enter resolves to %v: it has to be a line break", got)
+	}
+
+	if got := Keymaps.Group(ParamsGroup).Resolve(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModAlt)); got != cmd.ParamRun {
+		t.Errorf("Alt-Enter resolves to %v, want %v", got, cmd.ParamRun)
 	}
 
 	// Typing is not taken: no letter is bound in this group.

@@ -14,6 +14,7 @@ import (
 	"github.com/jorgerojas26/lazysql/helpers/logger"
 	"github.com/jorgerojas26/lazysql/internal/coltype"
 	"github.com/jorgerojas26/lazysql/internal/history"
+	"github.com/jorgerojas26/lazysql/internal/params"
 	"github.com/jorgerojas26/lazysql/internal/resultbudget"
 	"github.com/jorgerojas26/lazysql/internal/telemetry"
 	"github.com/jorgerojas26/lazysql/models"
@@ -37,6 +38,9 @@ type editorQueryRun struct {
 	bound bool
 	sql   string
 	args  []any
+	// lead are the statements of a script that run before the one in sql, each
+	// with its own values, in the same transaction when there is one.
+	lead []params.Bound
 
 	// tx is the transaction the query runs in, nil for one that runs on the pool
 	// as it always did (see tx_table.go).
@@ -61,6 +65,12 @@ func (table *ResultsTable) subscribeToEditorChanges() {
 			usage.Feature(telemetry.QueryExecute)
 
 			if table.refusedByReadOnly(query) {
+				continue
+			}
+
+			// A [PARAMS] comment that is wrong stops the query here, before the write
+			// guard asks about it or anything is run.
+			if table.refusedByInlineParams(query) {
 				continue
 			}
 

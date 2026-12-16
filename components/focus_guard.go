@@ -23,13 +23,31 @@ const (
 	focusInput
 	// focusEditor is the SQL editor, which has its own key handling.
 	focusEditor
+	// focusModal is a prompt or popup that takes every key while it is open (see
+	// keyboardOwner): no command of the home page or of the tabs is for it.
+	focusModal
 )
+
+// A keyboardOwner is a prompt or a popup that owns the keyboard while it is open:
+// every key is for it, the printable ones as text, and a command of the home page
+// (q to quit, [ ] for the tabs, Ctrl-H to the tree...) never is. A widget that
+// holds text fields of its own cannot be told from a list or a table by its type,
+// so it says so itself.
+type keyboardOwner interface {
+	OwnsKeyboard() bool
+}
 
 // currentFocusKind looks at the focused widget. The sidebar fields are text
 // areas that stay focused while they are only browsed, so they count as text
 // only while sidebarEditing says a field is being edited.
 func currentFocusKind(sidebarEditing bool) focusKind {
-	switch app.App.GetFocus().(type) {
+	focus := app.App.GetFocus()
+
+	if owner, ok := focus.(keyboardOwner); ok && owner.OwnsKeyboard() {
+		return focusModal
+	}
+
+	switch focus.(type) {
 	case *SQLEditor:
 		return focusEditor
 	case *tview.InputField:
@@ -71,6 +89,11 @@ func editorInCommandMode() bool {
 // homeAllowsWhileTyping reports whether a Home command may still run while a
 // widget takes text. Printable keys and the keys of text editing never may.
 func homeAllowsWhileTyping(kind focusKind, command commands.Command, event *tcell.EventKey) bool {
+	// A modal owns every key.
+	if kind == focusModal {
+		return false
+	}
+
 	editor, inEditor := app.App.GetFocus().(*SQLEditor)
 	inEditor = inEditor && kind == focusEditor
 

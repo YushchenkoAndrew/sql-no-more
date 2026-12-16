@@ -244,18 +244,47 @@ SELECT * FROM orders WHERE user_id = @user;                      -- SQL Server (
 
 | Key | |
 | --- | --- |
-| `Tab` · `Down` / `Shift-Tab` · `Up` | next / previous value |
+| any text | goes to the value that is active (marked `▸`): a `q` is a `q`, nothing else in the program is bound while the box is open. A value is a small editor: arrows, `Home`/`End` (or `Ctrl-A`/`Ctrl-E`), `Backspace`/`Delete`, `Shift`+arrows to select, `Ctrl-Z` to undo, paste |
+| `Enter` | a new line in the value (a value can have several lines; pasted line breaks are kept) |
+| `Tab` · `Shift-Tab` | next / previous value; `Up` / `Down` do the same from the first / last line of a value |
 | `Ctrl-Y` | the type of the value: auto, text, integer, float, decimal, boolean, timestamp, json, null |
 | `Ctrl-N` | the value is NULL (again: back to its type) |
-| `Enter` | run, when every value fits its type; otherwise it goes to the first that does not and says why |
+| `Ctrl-Enter` | run, when every value fits its type; otherwise it goes to the first that does not and says why. Terminals that cannot tell `Ctrl-Enter` from `Enter` send `Ctrl-J` or `Alt-Enter`; `F5` and `Ctrl-R` run too |
 | `Esc` | cancel: nothing is run |
 
-Rebind them in `[keymap.params]` (`ParamRun`, `ParamNext`, `ParamPrev`, `ParamKind`, `ParamNull`).
+Rebind them in `[keymap.params]` (`ParamRun`, `ParamNext`, `ParamPrev`, `ParamKind`, `ParamNull`). `Ctrl-Enter` always runs. Only `Ctrl-C` (quit), `F9` and `F10` still act on the whole program while the box is open.
 
 - **What is a parameter** depends on the database. PostgreSQL: `$1`, `$2`, ... (its `?` is an operator of `jsonb`, and `:x` is a slice). MySQL and ClickHouse: `?` and `:name`. SQLite: `?`, `?3`, `:name`, `@name`, `$name`. SQL Server: `@name`, but not `@@global`, and not in a text that has `DECLARE` or `SET @x` (those are variables, which cannot be told from values). Anything inside a string, a quoted name, a comment or a `$$ ... $$` body is not a parameter. A statement that starts with `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `GRANT`, `REVOKE`, `COMMENT`, `RENAME` (and `EXEC` on SQL Server) is run as it is: no database takes a parameter there.
 - **The types.** `auto` sends a plain integer (`42`, not `007` or `+5`) as an integer and anything else as text, so a zip code or a code with leading zeros is never changed. `integer` and `float` are checked and sent as numbers; `decimal` is checked and sent as typed, so no digit is lost; `timestamp` is checked (`2026-01-31`, `2026-01-31 10:00:05`, `10:00`, with an offset if you want) and sent as typed, so no time zone is applied for you; `json` is checked; `null` is NULL. A value that does not fit its type is never sent.
 - **The same parameter twice** (`$1` twice, `:id` twice) is asked once.
 - **PostgreSQL runs a query with values as one statement** (that is how the protocol works), so a selection of several statements with parameters fails there: run them one at a time. A value that has no type to take from the query (`SELECT $1`) needs a cast, `SELECT $1::int`, as in `psql`.
+- **Values in the query: `-- [PARAMS]`.** A query can carry its own values in a line comment at the end of its statement, a JSON array, the way many programs log a query. Paste it into the editor and run it: no box is asked.
+
+  ```sql
+  SELECT *
+  FROM some_table
+  WHERE id = $1
+    AND category IN ($2, $3, $4)
+    AND status = $5
+  ORDER BY created_at DESC
+  -- [PARAMS] [123, "Contract", "Supplier", "User", true]
+  ```
+
+  The comment is taken out of the statement and the values are sent to the database as arguments of the query, never written into the SQL text. The first value is for `$1`, the second for `$2`, and so on; strings stay strings (`"007"` is text, not 7), integers, decimals, booleans and `null` are sent as such, and a number that an `int64` or a float cannot hold exactly is sent as the digits that were written. An array or an object (`[1, 2]`, `{"a": 1}`) is sent as JSON text. A long list may go over several comment lines, each starting with `--`:
+
+  ```sql
+  -- [PARAMS] [
+  --   "uuid-1",
+  --   "uuid-2"
+  -- ]
+  ```
+
+  - **Where it is read.** Only where the text is a real `--` line comment: the same words in a string, a quoted name, a `/* */` comment or a `$$ ... $$` body are just text, and a comment such as `-- note [PARAMS] ...` is an ordinary comment. Blanks around the marker do not matter (`--[PARAMS][1]` works). Your other comments are kept.
+  - **A script of several statements.** The values of a statement are in the comment at its end, before or after its `;`; one comment before the first statement belongs to that statement. Each statement runs with its own values, one after the other, and the last one gives the result. It stops at the first that fails and says which (`statement 2 of 3`). In a script where some statement has a comment, a statement with parameters and no comment of its own is refused (without any comment the box asks for the values, as before), and so is a second comment in one statement. The statements of a script run each on its own connection of the pool, unless a transaction is open (`F6`): then all of them run in it.
+  - **Errors, never a silent run.** A list that is not valid JSON, not closed (`]` missing), not an array, a count that does not fit (`$3` and two values, or three values and `$2` as the last), a value that does not fit, a comment with no list: the query is **not run**, and the message says the line, the statement and the parameter. It never prints a value. This is checked before the write guard asks about the script.
+  - **Other databases.** The marker works with every driver, but the values are matched to the placeholders as the database writes them. PostgreSQL: `$1`, `$2` ... by number (every number from 1 to the last must be used). MySQL, ClickHouse and SQLite: `?` by position (`?3` of SQLite by number). Named parameters (`:name`, `@name`, `$name`, SQL Server's `@p1`) take the values in the order the names **first appear**, and a name used twice is one value; the list cannot carry the names. A statement that mixes numbered and named placeholders is refused. A `#` comment (MySQL) is not read, only `--`. PostgreSQL sends a value apart from the statement, so a bare `SELECT $1` needs a cast (`$1::int`), and a JSON array is a JSON value, not a PostgreSQL array: write `$1::jsonb` and `jsonb_array_elements_text` or an `IN ($1, $2, ...)` list.
+  - **History.** The history keeps the query as written, comment included, so the values are in it, and it can be run again. Export All is not offered for such a result, as for values typed in the box.
+  - **Off.** With `query_parameters = false` the comment is just a comment and the query is sent as it is.
 - **Remembered values.** The values typed for a query start the box the next time the same query is run in this session. When the query is one of your saved queries (the whole text, or one of its statements), the values are also kept in a file next to the saved queries (`saved_queries/<connection>.params.json`, readable only by you), so they are there after a restart. They are only ever data: they are read back as values and sent as arguments. A value of more than 4 KB is not kept. Nothing about a query that is not saved is written to disk.
 - **History and export.** The history keeps the query as you wrote it, with the placeholders, never the values. Export All is not offered for the result of a query with parameters, because it runs the query again and has no values to give it.
 - Turn it off with `query_parameters = false` in `[application]`: every query is then sent as it is.

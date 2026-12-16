@@ -54,6 +54,29 @@ type wsConn struct {
 	d      *wsDriver
 	mu     sync.Mutex
 	events []string
+	// args are the arguments of each exec and query, in the order they came, in the
+	// same order as the "exec" and "query" events.
+	args [][]driver.NamedValue
+}
+
+func (c *wsConn) argsSnapshot() [][]driver.NamedValue {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return append([][]driver.NamedValue(nil), c.args...)
+}
+
+func (c *wsConn) eventsSnapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return append([]string(nil), c.events...)
+}
+
+func (c *wsConn) argsOf(values []driver.NamedValue) {
+	c.mu.Lock()
+	c.args = append(c.args, append([]driver.NamedValue(nil), values...))
+	c.mu.Unlock()
 }
 
 func (c *wsConn) log(e string) { c.mu.Lock(); c.events = append(c.events, e); c.mu.Unlock() }
@@ -67,8 +90,9 @@ func (c *wsConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	return &wsTx{c}, nil
 }
 
-func (c *wsConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
+func (c *wsConn) ExecContext(_ context.Context, q string, values []driver.NamedValue) (driver.Result, error) {
 	c.log("exec " + q)
+	c.argsOf(values)
 
 	switch {
 	case c.d.badExec != "" && strings.Contains(q, c.d.badExec):
@@ -80,8 +104,9 @@ func (c *wsConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue)
 	return driver.RowsAffected(2), nil
 }
 
-func (c *wsConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *wsConn) QueryContext(_ context.Context, q string, values []driver.NamedValue) (driver.Rows, error) {
 	c.log("query " + q)
+	c.argsOf(values)
 
 	return &wsRows{}, nil
 }

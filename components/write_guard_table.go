@@ -98,6 +98,19 @@ func showGuardView(src guardSource) {
 // startEditorQuery is what follows once a script may be run: the values of its
 // parameters are asked for, and then it runs. It is on a goroutine that may wait.
 func (table *ResultsTable) startEditorQuery(query string) {
+	// The values may be in the query itself, in a -- [PARAMS] comment.
+	if steps, declared, err := table.inlinePlan(query); declared {
+		if err != nil {
+			table.refuseInlineParams(err)
+
+			return
+		}
+
+		table.dispatchEditorScript(query, steps)
+
+		return
+	}
+
 	if table.askForParameters(query) {
 		return
 	}

@@ -14,25 +14,36 @@ import (
 
 const pageNameParams = "query_params"
 
+// maxValueRows is how many lines of a value the active row shows at most; a longer
+// value scrolls inside its field.
+const maxValueRows = 8
+
 // ParamsView asks for the values of the parameters of a query: a line for each
 // one with its name, its type and the value being typed. It shows a params.Form
 // and turns keys into calls on it; what the values mean is in internal/params.
 //
-// Nothing is run until Enter, and every value has to fit its type first. Esc
-// closes it and nothing is run.
+// A value is edited in a small text area, so it can be several lines, pasted,
+// selected and edited like text in an editor (Home/End, Ctrl-A/Ctrl-E, Shift and the
+// arrows, Backspace/Delete, undo). Ctrl-Enter (or Alt-Enter, Ctrl-J, F5, Ctrl-R)
+// runs the query, once every value fits its type; Enter is a line break. Esc closes
+// it and nothing is run.
+//
+// While it is open it owns the keyboard (see keyboardOwner): a q is a q, and none
+// of the commands of the home page is for it.
 type ParamsView struct {
 	*tview.Box
 
 	pages    *tview.Pages
 	pageName string
 	form     *params.Form
-	inputs   []*tview.InputField
+	inputs   []*tview.TextArea
 	sql      string
 
 	status  string
 	restore tview.Primitive
 	onRun   func(values map[string]params.Value)
 	onClose func()
+	closed  bool
 
 	first int // the first row that is shown, when they do not all fit
 }
@@ -52,17 +63,24 @@ func NewParamsView(pages *tview.Pages, sql string, form *params.Form, onRun func
 	view.SetBorder(true)
 	view.SetBackgroundColor(app.Styles.PrimitiveBackgroundColor)
 	view.SetBorderColor(app.Styles.BorderColor)
-	view.SetTitle(" Query values · Enter run · Tab next · Ctrl-Y type · Ctrl-N NULL · Esc cancel ")
+	view.SetTitle(" Query values · Ctrl-Enter run · Tab next · Ctrl-Y type · Ctrl-N NULL · Esc cancel ")
+
+	fieldStyle := tcell.StyleDefault.Foreground(app.Styles.PrimaryTextColor).Background(app.Styles.ContrastBackgroundColor)
+	selectedStyle := tcell.StyleDefault.Foreground(app.Styles.ContrastSecondaryTextColor).Background(app.Styles.SecondaryTextColor)
 
 	for i := range form.Rows {
-		field := tview.NewInputField()
-		field.SetText(form.Rows[i].Value.Text)
-		field.SetFieldBackgroundColor(app.Styles.ContrastBackgroundColor)
-		field.SetFieldTextColor(app.Styles.PrimaryTextColor)
+		field := tview.NewTextArea()
+		field.SetWrap(false)
+		field.SetMaxLength(params.MaxValueBytes)
+		field.SetTextStyle(fieldStyle)
+		field.SetSelectedStyle(selectedStyle)
+		field.SetBackgroundColor(app.Styles.ContrastBackgroundColor)
+		field.SetText(form.Rows[i].Value.Text, true)
 
+		// After the first text, so that putting it there is not an edit.
 		row := i
-		field.SetChangedFunc(func(text string) {
-			view.form.SetText(row, text)
+		field.SetChangedFunc(func() {
+			view.form.SetText(row, field.GetText())
 			view.status = ""
 		})
 
@@ -72,10 +90,15 @@ func NewParamsView(pages *tview.Pages, sql string, form *params.Form, onRun func
 	return view
 }
 
+// OwnsKeyboard says that, while the prompt is open, every key is for it and no
+// command of the home page is (see keyboardOwner).
+func (v *ParamsView) OwnsKeyboard() bool { return !v.closed }
+
 // Show puts the prompt in front of the other pages and gives it the keyboard.
 // restore is what gets the keyboard back when it closes without running.
 func (v *ParamsView) Show(restore tview.Primitive) {
 	v.restore = restore
+	v.closed = false
 
 	showPopup(v.pages, v.pageName, v, v)
 }
@@ -83,6 +106,11 @@ func (v *ParamsView) Show(restore tview.Primitive) {
 // Hide closes the prompt. The keyboard goes back to where it was unless
 // running, which hands it over to the query.
 func (v *ParamsView) Hide(giveBack bool) {
+	if v.closed {
+		return
+	}
+
+	v.closed = true
 	v.pages.RemovePage(v.pageName)
 
 	if giveBack && v.restore != nil {
@@ -125,22 +153,51 @@ func (v *ParamsView) HasFocus() bool {
 	return false
 }
 
-// PasteHandler gives what is pasted to the field of the active row.
+// PasteHandler gives what is pasted to the field of the active row, with its line
+// breaks: a value may be several lines.
 func (v *ParamsView) PasteHandler() func(pastedText string, setFocus func(p tview.Primitive)) {
 	return v.WrapPasteHandler(func(text string, setFocus func(p tview.Primitive)) {
-		if v.form.Active < len(v.inputs) {
-			if handler := v.inputs[v.form.Active].PasteHandler(); handler != nil {
-				handler(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", " "), "\n", " "), setFocus)
-			}
+		if v.closed || v.form.Active >= len(v.inputs) {
+			return
+		}
+
+		text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+
+		if handler := v.inputs[v.form.Active].PasteHandler(); handler != nil {
+			handler(text, setFocus)
 		}
 	})
+}
+
+// isRunKey says that the key runs the query: Ctrl-Enter, or Alt-Enter for the
+// terminals that cannot tell Ctrl-Enter from Enter. A plain Enter is a line break.
+func isRunKey(event *tcell.EventKey) bool {
+	return event.Key() == tcell.KeyEnter && event.Modifiers()&(tcell.ModCtrl|tcell.ModAlt) != 0
 }
 
 // InputHandler turns keys into calls.
 func (v *ParamsView) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
 	return v.WrapInputHandler(func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+		if v.closed {
+			return
+		}
+
 		if event.Key() == tcell.KeyEscape {
 			v.Hide(true)
+
+			return
+		}
+
+		if isRunKey(event) {
+			v.run()
+
+			return
+		}
+
+		// In a value of several lines the arrows move inside it, until the cursor is
+		// on the first or the last line, where they go on to the other values.
+		if v.movesInsideValue(event) {
+			v.typeInto(event, setFocus)
 
 			return
 		}
@@ -160,13 +217,45 @@ func (v *ParamsView) InputHandler() func(event *tcell.EventKey, setFocus func(p 
 			v.status = ""
 		default:
 			// Everything else is typing: the field of the active row takes it.
-			if v.form.Active < len(v.inputs) {
-				if handler := v.inputs[v.form.Active].InputHandler(); handler != nil {
-					handler(event, setFocus)
-				}
-			}
+			v.typeInto(event, setFocus)
 		}
 	})
+}
+
+// typeInto gives a key to the text area of the active row.
+func (v *ParamsView) typeInto(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+	if v.form.Active >= len(v.inputs) {
+		return
+	}
+
+	if handler := v.inputs[v.form.Active].InputHandler(); handler != nil {
+		handler(event, setFocus)
+	}
+}
+
+// movesInsideValue says that an Up or Down is for the lines of the active value:
+// it has more lines in that direction than the cursor has passed.
+func (v *ParamsView) movesInsideValue(event *tcell.EventKey) bool {
+	if v.form.Active >= len(v.inputs) || event.Modifiers()&tcell.ModAlt != 0 {
+		return false
+	}
+
+	if row := v.form.Rows[v.form.Active]; row.Value.Kind == params.Null {
+		return false
+	}
+
+	area := v.inputs[v.form.Active]
+	_, from, to := area.GetSelection()
+	whole := area.GetText()
+
+	switch event.Key() {
+	case tcell.KeyUp:
+		return strings.Contains(whole[:min(from, len(whole))], "\n")
+	case tcell.KeyDown:
+		return strings.Contains(whole[min(to, len(whole)):], "\n")
+	}
+
+	return false
 }
 
 func (v *ParamsView) move(delta int) {
@@ -178,6 +267,10 @@ func (v *ParamsView) move(delta int) {
 // run checks every value and, when they all fit, closes the prompt and hands
 // them over; otherwise it goes to the first one that does not fit and says why.
 func (v *ParamsView) run() {
+	if v.closed {
+		return
+	}
+
 	if bad := v.form.FirstInvalid(); bad >= 0 {
 		v.form.Active = bad
 		v.syncFocus()
@@ -194,6 +287,18 @@ func (v *ParamsView) run() {
 	}
 }
 
+// valueRows is how many lines the row takes: the active one shows its lines, up to
+// room, and the others one.
+func (v *ParamsView) valueRows(i, room int) int {
+	if i != v.form.Active || v.form.Rows[i].Value.Kind == params.Null {
+		return 1
+	}
+
+	lines := strings.Count(v.inputs[i].GetText(), "\n") + 1
+
+	return max(1, min(lines, min(maxValueRows, room)))
+}
+
 // Draw shows the lines of the parameters.
 func (v *ParamsView) Draw(screen tcell.Screen) {
 	v.Box.DrawForSubclass(screen, v)
@@ -206,6 +311,8 @@ func (v *ParamsView) Draw(screen tcell.Screen) {
 	text := tcell.StyleDefault.Foreground(app.Styles.PrimaryTextColor).Background(app.Styles.PrimitiveBackgroundColor)
 	dim := tcell.StyleDefault.Foreground(app.Styles.TertiaryTextColor).Background(app.Styles.PrimitiveBackgroundColor)
 	bad := tcell.StyleDefault.Foreground(app.Styles.ErrorColor).Background(app.Styles.PrimitiveBackgroundColor)
+	accent := tcell.StyleDefault.Foreground(app.Styles.SecondaryTextColor).Background(app.Styles.PrimitiveBackgroundColor).Bold(true)
+	field := tcell.StyleDefault.Foreground(app.Styles.PrimaryTextColor).Background(app.Styles.ContrastBackgroundColor)
 
 	put(screen, x, y, width, " "+firstLine(v.sql), dim)
 
@@ -217,17 +324,22 @@ func (v *ParamsView) Draw(screen tcell.Screen) {
 	const kindWidth = 10
 
 	// The last two lines are the problem and the keys.
-	visible := max(height-4, 1)
-	v.scrollTo(visible)
+	room := max(height-4, 1)
+	v.scrollTo(room)
 
-	for line := 0; line < visible && v.first+line < len(v.form.Rows); line++ {
-		i := v.first + line
+	at := y + 2
+	end := at + room
+	shown := 0
+
+	for i := v.first; i < len(v.form.Rows) && at < end; i++ {
+		shown++
 		row := v.form.Rows[i]
-		at := y + 2 + line
+		rows := min(v.valueRows(i, end-at), end-at)
+		active := i == v.form.Active
 
 		mark, style := "  ", text
-		if i == v.form.Active {
-			mark = "▸ "
+		if active {
+			mark, style = "▸ ", accent
 		}
 		if row.Problem != "" {
 			style = bad
@@ -237,21 +349,31 @@ func (v *ParamsView) Draw(screen tcell.Screen) {
 		used += put(screen, x+used, at, width-used, fitCell(row.Param.Label, labelWidth)+"  ", style)
 		used += put(screen, x+used, at, width-used, fitCell("["+row.Value.Kind.String()+"]", kindWidth)+" ", dim)
 
-		field := v.inputs[i]
-		if row.Value.Kind == params.Null {
+		area := v.inputs[i]
+
+		switch {
+		case row.Value.Kind == params.Null:
 			put(screen, x+used, at, width-used, "NULL", dim)
-			field.SetRect(0, 0, 0, 0)
+			area.SetRect(0, 0, 0, 0)
+		case active && width-used > 0:
+			area.SetRect(x+used, at, width-used, rows)
 
-			continue
+			// Typing while the area had no room scrolled it; with room for every line, show them from the first.
+			if _, column := area.GetOffset(); strings.Count(area.GetText(), "\n")+1 <= rows {
+				area.SetOffset(0, column)
+			}
+
+			area.Draw(screen)
+		case width-used > 0:
+			// A value that is not being edited: its first line, and a mark when there are more.
+			put(screen, x+used, at, width-used, fitCell(valueSummary(area.GetText()), width-used), field)
+			area.SetRect(0, 0, 0, 0)
 		}
 
-		if width-used > 0 {
-			field.SetRect(x+used, at, width-used, 1)
-			field.Draw(screen)
-		}
+		at += rows
 	}
 
-	if hidden := len(v.form.Rows) - visible; hidden > 0 {
+	if v.first > 0 || v.first+shown < len(v.form.Rows) {
 		put(screen, x+width-12, y, 12, fmt.Sprintf("%d of %d", v.form.Active+1, len(v.form.Rows)), dim)
 	}
 
@@ -266,19 +388,33 @@ func (v *ParamsView) Draw(screen tcell.Screen) {
 	}
 
 	put(screen, x, y+height-2, width, " "+message, style)
-	put(screen, x, y+height-1, width, " Ctrl-Y type · Ctrl-N NULL · Enter runs only when every value fits", dim)
+	put(screen, x, y+height-1, width, " Ctrl-Enter runs when every value fits · Enter new line · Tab/↑↓ next · Ctrl-Y type · Ctrl-N NULL", dim)
 }
 
-// scrollTo moves the first shown row so that the active one is shown.
-func (v *ParamsView) scrollTo(visible int) {
-	switch {
-	case v.form.Active < v.first:
-		v.first = v.form.Active
-	case v.form.Active >= v.first+visible:
-		v.first = v.form.Active - visible + 1
+// valueSummary is the first line of a value, with a mark when it has more lines.
+func valueSummary(value string) string {
+	first, rest, more := strings.Cut(value, "\n")
+	if !more {
+		return strings.ReplaceAll(first, "\t", " ")
 	}
 
-	v.first = max(0, min(v.first, max(len(v.form.Rows)-visible, 0)))
+	return strings.ReplaceAll(first, "\t", " ") + fmt.Sprintf(" ↵ +%d", strings.Count(rest, "\n")+1)
+}
+
+// scrollTo moves the first shown row so that the active one is shown whole.
+func (v *ParamsView) scrollTo(room int) {
+	last := len(v.form.Rows) - 1
+	v.first = max(0, min(v.first, last))
+
+	if v.form.Active < v.first {
+		v.first = v.form.Active
+	}
+
+	// The rows from the first one to the active one, with the lines of the active one,
+	// have to fit.
+	for v.first < v.form.Active && v.form.Active-v.first+v.valueRows(v.form.Active, room) > room {
+		v.first++
+	}
 }
 
 func firstLine(sql string) string {

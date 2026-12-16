@@ -621,6 +621,12 @@ func (home *Home) closeCurrentTab(closing *Tab) (none bool) {
 }
 
 func (home *Home) rightWrapperInputCapture(event *tcell.EventKey) *tcell.EventKey {
+	// A prompt that owns the keyboard is not a place for tab commands, not even
+	// the ones that are not printable (Ctrl-W is the editing of a word there).
+	if home.focusKind() == focusModal {
+		return event
+	}
+
 	command := app.Keymaps.Group(app.TableGroup).Resolve(event)
 
 	switch command {
@@ -739,6 +745,12 @@ func (home *Home) homeInputCapture(event *tcell.EventKey) *tcell.EventKey {
 
 	command := app.Keymaps.Group(app.HomeGroup).Resolve(event)
 	if command == commands.Noop {
+		return event
+	}
+
+	// A prompt that owns the keyboard gets every key before any command of the home
+	// page can act on the layout or on the program.
+	if home.focusKind() == focusModal {
 		return event
 	}
 

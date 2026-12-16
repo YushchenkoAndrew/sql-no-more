@@ -12,6 +12,9 @@ import (
 	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 )
 
+// ctrlEnter is the key that runs the query. A plain Enter is a line break.
+var ctrlEnter = tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModCtrl)
+
 type paramsHarness struct {
 	t      *testing.T
 	view   *ParamsView
@@ -77,6 +80,8 @@ func (h *paramsHarness) press(keys ...any) {
 		var event *tcell.EventKey
 
 		switch k := key.(type) {
+		case *tcell.EventKey:
+			event = k
 		case rune:
 			event = tcell.NewEventKey(tcell.KeyRune, k, tcell.ModNone)
 		case tcell.Key:
@@ -107,7 +112,7 @@ func TestParamsViewDrawsTheQueryTheNamesAndTheTypes(t *testing.T) {
 func TestParamsViewTypesIntoTheActiveValueAndRuns(t *testing.T) {
 	h := newParamsHarness(t, sqlstmt.Postgres, "select $1, $2", nil, 90, 12)
 
-	h.press("42", tcell.KeyTab, "O'Brien; drop table x", tcell.KeyEnter)
+	h.press("42", tcell.KeyTab, "O'Brien; drop table x", ctrlEnter)
 
 	if len(h.ran) != 1 {
 		t.Fatalf("ran %d times", len(h.ran))
@@ -162,7 +167,7 @@ func TestParamsViewDoesNotRunWithAValueThatDoesNotFit(t *testing.T) {
 	h.press(tcell.KeyCtrlY, tcell.KeyCtrlY) // text, integer
 	h.press("abc")
 	h.press(tcell.KeyUp) // away from it
-	h.press(tcell.KeyEnter)
+	h.press(ctrlEnter)
 
 	if len(h.ran) != 0 || h.closed != 0 {
 		t.Fatalf("a value that does not fit must not run: ran %d, closed %d", len(h.ran), h.closed)
@@ -178,7 +183,7 @@ func TestParamsViewDoesNotRunWithAValueThatDoesNotFit(t *testing.T) {
 
 	// Mend it.
 	h.press(tcell.KeyCtrlU) // the field clears its text
-	h.press("7", tcell.KeyEnter)
+	h.press("7", ctrlEnter)
 	if len(h.ran) != 1 || h.ran[0]["$2"] != (params.Value{Kind: params.Integer, Text: "7"}) {
 		t.Fatalf("ran = %+v", h.ran)
 	}
@@ -197,7 +202,7 @@ func TestParamsViewNull(t *testing.T) {
 		t.Fatalf("row = %+v", h.view.form.Rows[0])
 	}
 
-	h.press(tcell.KeyCtrlN, tcell.KeyEnter)
+	h.press(tcell.KeyCtrlN, ctrlEnter)
 	if len(h.ran) != 1 || h.ran[0]["$1"].Kind != params.Null {
 		t.Fatalf("ran = %+v", h.ran)
 	}
@@ -222,7 +227,7 @@ func TestParamsViewStartsFromWhatWasTypedBefore(t *testing.T) {
 		t.Fatalf("the values are not there:\n%s", screen)
 	}
 
-	h.press(tcell.KeyEnter)
+	h.press(ctrlEnter)
 	if len(h.ran) != 1 || h.ran[0]["$1"].Text != "9" || h.ran[0]["$2"].Kind != params.Null {
 		t.Fatalf("ran = %+v", h.ran)
 	}
@@ -253,13 +258,13 @@ func TestParamsViewWithManyValuesKeepsTheActiveOneInView(t *testing.T) {
 	}
 }
 
-func TestParamsViewPasteIsOneLineAndGoesToTheActiveValue(t *testing.T) {
+func TestParamsViewPasteKeepsTheLinesAndGoesToTheActiveValue(t *testing.T) {
 	h := newParamsHarness(t, sqlstmt.Postgres, "select $1, $2", nil, 90, 10)
 
 	h.press(tcell.KeyTab)
 	h.view.PasteHandler()("first\r\nsecond\nthird", func(tview.Primitive) {})
 
-	if got := h.view.form.Rows[1].Value.Text; got != "first second third" {
+	if got := h.view.form.Rows[1].Value.Text; got != "first\nsecond\nthird" {
 		t.Fatalf("pasted = %q", got)
 	}
 	if h.view.form.Rows[0].Value.Text != "" {
