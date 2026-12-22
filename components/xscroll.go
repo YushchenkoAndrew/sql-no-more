@@ -301,7 +301,7 @@ func (s *tableSurface) kind(y int) int8 {
 // SetContent keeps to the visible rectangle and tints the striped rows.
 func (s *tableSurface) SetContent(x, y int, mainc rune, combc []rune, style tcell.Style) {
 	if !s.active {
-		s.Screen.SetContent(x, y, mainc, combc, style)
+		s.put(x, y, mainc, combc, style)
 
 		return
 	}
@@ -321,12 +321,28 @@ func (s *tableSurface) SetContent(x, y int, mainc rune, combc []rune, style tcel
 
 			fill := tcell.StyleDefault.Background(color)
 			for column := s.left; column < s.right; column++ {
-				s.Screen.SetContent(column, y, ' ', nil, fill)
+				s.put(column, y, ' ', nil, fill)
 			}
 		}
 
 		if _, background, _ := style.Decompose(); background == tcell.ColorDefault || background == app.Styles.PrimitiveBackgroundColor {
 			style = style.Background(color)
+		}
+	}
+
+	s.put(x, y, mainc, combc, style)
+}
+
+// put writes a character to the screen, unless the screen already shows exactly
+// that: with the same character, no combining ones and the same style. Writing it
+// again changes nothing (the screen finds what to send by comparing with what it
+// sent), but costs two allocations in tcell, for a comparison with reflect, and a
+// frame writes a character for every cell of the table, most of them spaces over
+// spaces (see BenchmarkPerfFrameLikeTheApplication).
+func (s *tableSurface) put(x, y int, mainc rune, combc []rune, style tcell.Style) {
+	if len(combc) == 0 {
+		if shown, combining, current, _ := s.Screen.GetContent(x, y); shown == mainc && len(combining) == 0 && current == style {
+			return
 		}
 	}
 
