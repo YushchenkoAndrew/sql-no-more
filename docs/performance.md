@@ -332,12 +332,12 @@ is kept next to the cells. Taking 10,000 × 30 as the example, the cells are 70 
 and the text of the rows about 10 MB (the table above, "kept alive").
 
 The memory budget (`max_result_memory_mb`, [ADR 0003](adr/0003-result-memory-budget.md))
-counts the text and the headers and not these cells; the ADR says that the real use
-is "a few times" the estimate. It is **seven times** for these results: the 128 MB
-that the default allows can be about 900 MB of memory when the cells are short. The
-budget was not changed here: it is the meaning of a documented setting, and
-changing it would change which rows a result keeps. It is the first thing to look at
-if the memory of a very large result matters (see below).
+used to count the text and the headers and not these cells, and its real use was
+**seven times** the estimate for these results (the "What the budget counts" column
+of the table above is that old estimate). That was the original bug of the budget,
+and it is corrected in [the next section](#an-accurate-result-memory-budget-phase-3):
+the budget now counts the cells, and the 128 MB of the default is 128 MB of retained
+memory.
 
 Separating the data (the rows as text), the metadata and the look of a cell is
 possible in this program, because the table already draws through a
@@ -359,8 +359,10 @@ columns (1.5 ms for 10,000 rows × 30, `BenchmarkSelColumnWidths`). It was not d
 
 So it is recorded as the architectural change to consider if results of more than
 about 10,000 rows have to be kept, with the order to do it in: first count the
-cells in the budget (a decision about the setting, not about speed), then the lazy
-content behind `GetCell`, one reader of the cells at a time.
+cells in the budget (done in phase 3), then the lazy content behind `GetCell`, one
+reader of the cells at a time. Its feasibility is analysed in
+[Lazy and compact storage](#lazy-and-compact-storage-feasibility-analysis-only); it
+is not implemented.
 
 ### Incremental loading
 
@@ -382,6 +384,232 @@ It is there already, so nothing was added:
 What is not there: a limit on the size of one cell (the ADR notes it), and a
 download of the next rows of the same query while the person scrolls (a cursor, not
 a stream: it is a change of what a result is, and not proposed).
+
+## An accurate result memory budget (phase 3)
+
+### The original bug
+
+`max_result_memory_mb` promises that a result will not take more than that much
+memory. The estimate behind it (`resultbudget.RowSize`) was the length of the text
+of each cell plus 16 bytes, plus 24 bytes a row, counted for the rows of each batch
+before they were added. It did not count the header of the result, and it did not
+count the table that shows the rows. The budget was enforced in the right place (the
+rows of a batch are counted one by one before they are appended, the stream stops at
+the first row that does not fit, and nothing is dropped without the status saying
+so); it was the **number** that was wrong, because the result keeps much more than
+its text:
+
+| What a result keeps | Counted before |
+| --- | --- |
+| the text of each cell, in a block of the allocator's size class (16 bytes for a short value, 112 for 100 characters, 40,960 for 40,000) | the length |
+| a string header for each cell, in the rows of the driver | 16 bytes |
+| a `tview.TableCell` for each cell (`unsafe.Sizeof` 232 bytes, 240 in its size class), whatever its text | nothing |
+| a pointer for each cell in the list of cells of the row (built one append at a time, so with spare capacity), and a second list of rows in the table | nothing |
+| a boxed reference for each NULL, empty and DEFAULT cell (16 bytes) and a label for NULL and DEFAULT (8) | nothing |
+| a second copy of the text of a cell that holds both `[` and `]` (the table escapes it) | nothing |
+| for each column, a histogram of widths for the sizing of columns (about 160 bytes with the default `MaxCellWidth`, 4 KB with `0`), and its counters | nothing |
+| the header row | nothing |
+
+For 10,000 rows of 30 columns of mixed values, the budget counted 9.9 MB and the heap
+kept 86.7 MB (8.8×). For short numbers it is 12×, for NULL 13×, for a result of one
+row of 3,000 columns 17×. The default of 128 MB could be 1 GB or more of memory.
+
+### What the lifecycle is, and where memory is not the program's
+
+```
+driver rows ──batches of 100──► renderEditorQueryBatch ──► budget.Account (header, once)
+ (database/sql, one string             │                     budget.Admit   (row by row, before the append)
+  allocated per cell)                  ▼
+                              QueueUpdateDraw ──► appendEditorQueryBatch
+                                                    records = append(records, rows...)   ← retained: strings
+                                                    addRowsFrom → one TableCell per cell  ← retained: cells
+                                                    column sizer (histograms)             ← retained: per column
+```
+
+- **Retained, and counted:** the rows as the driver made them (strings and their
+  headers), the `TableCell` and the pointer slices of the table, the boxed
+  references, the escaped copies, the header row and the sizing of the columns.
+- **Temporary, not counted:** the batch while it travels (100 rows, dropped when its
+  rows are appended; the rows of a batch that do not fit are dropped), the strings
+  that `faceOf` makes for a frame, the garbage that the collector has not yet freed.
+- **Cached, not counted:** the colors of NULL and empty cells (a handful of entries).
+- **Driver and framework memory, not counted:** the buffers of `database/sql`, of
+  the protocol and of the connection; the screen's cell buffer (a window, not a
+  result); the memory that tview and tcell keep for themselves.
+- **Not the budget's:** snapshots for the result diff (`internal/resultdiff`) are
+  text-only copies of their own with their own limit (`snapshot_memory_mb`, 32 MB); the
+  count was not changed for them (see the limits below).
+
+Where it is enforced: before the append, per row (`Admit`), on the driver's
+goroutine, so a batch never goes into the table past the limit. The header is
+counted first and never refused, and the first row is always kept, so a result is
+never empty because of the budget. After a refusal no later row is taken. A batch
+that crosses the limit is cut at the row that does not fit, not at the batch.
+
+### The model
+
+`internal/resultbudget/model.go` estimates the retained size from the structure
+of a result and not from a multiplier. For a row of `n` cells:
+
+```
+row  = 2 × 24 B                      the rows in the driver's list and in the table's list
+     + 2 × 24 B ÷ 4                  spare capacity of those lists
+     + sizeclass(16 B × n)           the string headers of the row
+     + grown(n, 8 B)                 the pointers to the cells, built by appends
+     + n × sizeclass(sizeof TableCell)
+     + Σ cell                        by what the cell is:
+         NULL or DEFAULT   16 B boxed reference + 8 B label
+         empty string      16 B boxed reference
+         text              sizeclass(len), 16 B at least, 0 for 0 and 1 byte,
+                           twice if it holds both [ and ]
+header = the row above + for each column: the histogram (4 B × the widest width
+         that is told apart, in its size class) + the counters of the sizer
+```
+
+`sizeclass` is the allocator's table (and whole 8 KiB pages above 32 KiB), checked
+against the heap by a test. The size of a `TableCell` comes from `unsafe.Sizeof`, so
+another version of tview is measured as it is. Sums saturate at the largest number,
+nothing is converted without a check, and a size of memory that does not fit in bytes
+(`max_result_memory_mb` of the order of 2^43) is the largest budget, not a negative
+one. Text is not counted twice when the cell shares the string of the row (it does,
+except when it is escaped).
+
+The cost is about 10 ns for a cell (300 ns for a row of 30 columns), 2–3 % of what
+it takes to build the same row; the text-only count it replaces was about 1.4 ns a
+cell.
+
+### Measurements
+
+The heap is `runtime.MemStats.HeapAlloc` after two collections, before and after the
+result is built in a table by the same path as the stream (batches of 100,
+`appendEditorQueryBatch`): the rows as the driver makes them, and the table. It is
+independent of the model, which never sees it. One run; the differences between runs
+are about half a percent.
+
+| Result | Heap, MB | Estimate now | Estimate before (text) |
+| --- | --- | --- | --- |
+| mixed text and numbers, 1,000 × 30 | 8.69 | 8.73 (+0.5 %) | 0.97 (-89 %, 9.0×) |
+| mixed, 10,000 × 30 | 86.66 | 87.18 (+0.6 %) | 9.88 (-89 %, 8.8×) |
+| mixed, 50,000 × 10 | 150.45 | 149.81 (-0.4 %) | 17.55 (-88 %, 8.6×) |
+| mixed, 10,000 × 100 (wide) | 292.88 | 292.89 (+0.0 %) | 32.40 (-89 %, 9.0×) |
+| short numbers, 20,000 × 6 | 35.45 | 35.12 (-0.9 %) | 2.93 (-92 %, 12.1×) |
+| long text (200 characters), 5,000 × 10 | 24.25 | 24.15 (-0.4 %) | 11.11 (-54 %, 2.2×) |
+| long text (5,000 characters), 300 × 10 | 16.93 | 16.96 (+0.2 %) | 15.06 (-11 %, 1.1×) |
+| all NULL, 10,000 × 30 | 87.31 | 87.18 (-0.1 %) | 6.54 (-93 %, 13.4×) |
+| all empty strings, 10,000 × 30 | 84.91 | 84.78 (-0.2 %) | 5.04 (-94 %, 16.8×) |
+| Unicode, 10,000 × 10 | 30.02 | 29.88 (-0.5 %) | 3.73 (-88 %, 8.0×) |
+| JSON, 10,000 × 10 | 34.10 | 33.89 (-0.6 %) | 4.93 (-86 %, 6.9×) |
+| many columns, few rows, 100 × 400 | 11.58 | 11.52 (-0.5 %) | 0.89 (-92 %, 13.0×) |
+| one row of 3,000 columns | 2.52 | 2.46 (-2.4 %) | 0.15 (-94 %, 16.8×) |
+| three rows of 1,000 columns | 1.38 | 1.39 (+0.7 %) | 0.09 (-93 %, 15.3×) |
+| few columns, many rows, 100,000 × 3 | 92.64 | 90.80 (-2.0 %) | 8.95 (-90 %, 10.4×) |
+| mixed types, 20,000 × 8 | 48.17 | 47.44 (-1.5 %) | 4.89 (-90 %, 9.9×) |
+
+The tolerance of the test is 5 %; none of these needs it. The four sizes of the brief
+(`go test ./components -run XXX -bench 'BenchmarkBudget'`):
+
+| Size | Heap | Estimate | Error now | Error before | Counting, ns/row (before) | Rows under 128 MB, now (before) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Small, 1,000 × 30 | 8.73 MB | 8.73 MB | +0.1 % | -89 % | 289 (39) | 15,397 (133,333) |
+| Medium, 10,000 × 30 | 86.7 MB | 87.2 MB | +0.6 % | -89 % | 302 (33) | 15,397 (133,333) |
+| Wide, 10,000 × 100 | 292.9 MB | 292.9 MB | 0.0 % | -89 % | 952 (135) | 4,581 (40,000) |
+| Tall, 50,000 × 10 | 150.5 MB | 149.8 MB | -0.5 % | -88 % | 111 (14) | 44,797 (379,393) |
+
+"Rows under 128 MB" is how many rows of that shape the default budget takes: with
+the old count a result of 30 columns stopped at 133,333 rows, which are about 1.1 GB
+of heap (133,333 × 8.7 KB); now it stops at 15,397, which is 128 MB.
+
+What the budget does, measured on the heap, for results that are bigger than it (a
+budget of 24 MB, `TestAResultStoppedByTheBudgetIsTheSizeOfTheBudget`): the rows that
+were taken keep 100.1 %, 101.3 %, 100.5 %, 100.5 % and 100.7 % of it for mixed rows,
+short numbers, long text, a wide result and Unicode with JSON; they go over by the
+last row, as the estimate allows. Through the whole path (driver, batches, editor,
+table; `TestAStreamOfManyBatchesIsKeptWithinTheBudget`) a result of 2,798 rows kept
+9.06 MB of heap for a budget of 8.39 MB (+8 %), and a result canceled at 2,400 rows
+(90 % of the budget) kept 7.84 MB for an estimate of 7.20 MB (+9 %). In both the
+difference is 0.6–0.7 MB; I did not isolate what it is (the editor, the pages and
+the screen of the test are in that heap), and the test tolerance is 15 %.
+
+### What the setting means now
+
+`max_result_memory_mb` (default 128, not lowered) is the **estimated memory that one
+interactive result retains**, with the rows and the table that shows them, not the
+text. The default is the same number and a different amount of data: a result stops
+at about a ninth of the rows it used to for 30 short columns (15,397 against 133,333). With the default
+`max_query_rows` of 1,000 and 30 columns a result is 8.7 MB, so nothing changes for
+it; the budget is what bounds a result when `max_query_rows = 0`, or when rows are
+very wide or have large cells. `max_query_rows` is not changed. The ways a result
+ends are told apart in the status (`TestTheWaysAResultStopsAreToldApart`):
+
+| Ends because | Status |
+| --- | --- |
+| all the rows arrived | none |
+| `max_query_rows` | `N rows shown — result truncated (maximum M)` |
+| `max_result_memory_mb` | `N rows shown — result capped at M MB of memory (max_result_memory_mb); narrow the query or export it to get all rows` |
+| the query was canceled | `N rows — partial result: query canceled` (or `Query canceled` with no rows) |
+| the query failed | `N rows — partial result: <error>` |
+
+### Limits of the estimate
+
+- It models the allocator of the Go version that was tested (size classes) and the
+  tview of the repository (`TableCell`, the way cells are appended). Another version
+  can move it by a few percent; the tests that compare it with the heap are what
+  would notice, and `TestSizeClassesAgreeWithTheHeap` says which assumption moved.
+- It assumes one allocation for each text, which is what the drivers do. A driver that
+  made all the cells of a batch from one buffer would keep less, and the estimate
+  would be high (the safe side).
+- The sizing of columns is counted by the width of its histogram, which follows
+  `MaxCellWidth` (a column is about 250 bytes with the default 32, about 4 KB with
+  `0`); the estimate reads the setting, so it follows it. A different sizer would
+  need a different term.
+- Not counted: the memory of the driver and the connection, the batch that is in
+  flight (about 100 rows), the garbage of the collector (`GOGC` lets the heap grow
+  by 100 % over what is live, so the memory of the process can be twice the
+  estimate), the memory of tview and tcell, and what the history and the plan keep.
+- A cell that is larger than the whole budget is read whole before it can be counted
+  (a limit on the size of a cell would need the driver; unchanged).
+- The first row is always kept, so one row that is larger than the budget is shown.
+- The result diff snapshots still use the text-only count (`RowSize`). They keep
+  text and no cells, but the count is about half of the heap for short values
+  because of the allocator's rounding. Their limit (`snapshot_memory_mb`, 32 MB) is that count, so the heap
+  they keep can be up to about twice that; it was not changed in this phase.
+
+### Found along the way
+
+Measuring a result of NULLs showed that every NULL and empty cell worked out its
+color from scratch (contrast against four backgrounds, a power for each channel):
+40 µs a cell, so 10,000 rows of 30 NULL columns took 11 s to build. The colors are
+now remembered for the theme that made them (`semanticColor`, `selectedSemanticStyle`),
+and the same result builds in 0.3 s. Results with ordinary values were not affected.
+
+## Lazy and compact storage: feasibility (analysis only)
+
+This is a study and was **not** implemented; the numbers are from the model and from
+the measurements above, not from a prototype.
+
+**Where the memory is.** In a result of 10,000 × 30 mixed values (87 MB), 300,000
+cell objects are 72 MB (83 %), the pointer lists and the second list of rows about
+3 MB, and the rows as the driver made them (string headers and text) about 10 MB.
+What the person looks at is a window of about 50 rows × 20 columns.
+
+**The idea.** Keep the raw rows (`[][]string`), build a `tview.TableCell` only for
+the rows that are drawn, and keep the state that is not in the text (marks, changed,
+inserted and deleted rows, the cell of the cursor) in maps keyed by row. The table
+already draws through a `TableContent` (`visibleColumnContent`), so `GetCell` can
+make the cell when asked.
+
+| | |
+| --- | --- |
+| Benefit in memory | about 8× less for short cells: 87 MB → about 12 MB for the example; the budget would hold about 7× more rows. A further step, one buffer for the text of a batch with offsets instead of a string per cell, would remove the 16-byte header and the allocator's rounding (another 20–30 % of the rest), at the price of keeping a whole batch alive for any of its rows. |
+| Benefit in time | building a result of 10,000 × 30 drops from 56 ms to the time of sizing the columns (1.5 ms); the first batch and the batches after it are 0.6 ms each already. |
+| Visible to the person | little at the default (1,000 rows: 8.7 MB, 6 ms). It matters for `max_query_rows = 0` and results of 100,000 rows or more, which today stop at the budget. |
+| Sorting | sort an index of rows (`[]int32`) instead of permuting rows and rebuilding the table; cheaper than today. Marks and changes must follow their rows (keyed by row identity, not position). |
+| Filtering and search | a view over the row index (`[]int32` of matches); the sizing of columns is over all rows or the visible ones, which is a choice to make. |
+| Copy, export, yank | already read raw values from the records in most paths; the ones that read `cell.Text` and unescape it (`cellText`) must read the row instead. |
+| Selection and the cursor | the style of the selected cell is made when the cell is made; a range selection and marks are state outside the cell. |
+| Complexity | about forty places read or change cells (`GetCell`/`SetCell`: the sidebar, the search, the restyle, marks, changes, inserts, deletes, the yank, the foreign-key jump, the menu). Each must ask the rows and the state. This is the cost, not the content itself. |
+| Risks | a cell made on each frame allocates (about 1,000 cells a frame, against the 16,500 allocations that phase 2 left), so a small cache of the window is needed, and then there are two copies of the truth to keep in step; edits of a cell in a page of a table must be written to the row and to the state, or they are lost on scroll; the tests that read tview cells directly (many) would have to be rewritten, which is where regressions are likely. |
+| Verdict | feasible, and the memory gain is large, but it is a change of what a result is, not an optimisation: not worth it for the default workloads. Worth it only if results of 100,000 rows or more must be shown. Order: keep the budget accurate (done), put every reader of cells behind one accessor, then make the content lazy. |
 
 ## Checking against a real database and terminal
 

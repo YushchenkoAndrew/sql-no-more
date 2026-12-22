@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/rivo/tview"
@@ -13,8 +14,9 @@ const (
 	DefaultExactCountThreshold = 50000
 	DefaultExactCountTimeoutMS = 200
 	DefaultMaxQueryRows        = 1000
-	// DefaultMaxResultMemoryMB is how much memory the rows of an interactive
-	// result may take (an estimate of the text, see internal/resultbudget).
+	// DefaultMaxResultMemoryMB is how much memory an interactive result may
+	// take: an estimate of what its rows and its table keep, not only of their
+	// text (see internal/resultbudget).
 	DefaultMaxResultMemoryMB       = 128
 	DefaultSchemaBulkLoadThreshold = 200
 	// DefaultMaxCellWidth is the most columns of the screen that a cell of the
@@ -119,6 +121,13 @@ func (config AppConfig) ResultMemoryBudget() int64 {
 	megabytes := config.MaxResultMemoryMB
 	if megabytes <= 0 {
 		megabytes = DefaultMaxResultMemoryMB
+	}
+
+	// A value so large that its bytes do not fit is the largest there is, not a
+	// negative number (which would refuse every row but the first).
+	const largest = math.MaxInt64 >> 20
+	if int64(megabytes) > largest {
+		return math.MaxInt64
 	}
 
 	return int64(megabytes) << 20

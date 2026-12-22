@@ -27,9 +27,11 @@ type editorQueryRun struct {
 	cancelRequested       bool
 	started               time.Time
 	firstUsefulResultOnce sync.Once
-	// budget bounds the memory of the rows of the result; the stream is
-	// stopped when it is used up (see internal/resultbudget).
-	budget *resultbudget.Budget
+	// budget bounds the memory that the result keeps; the stream is stopped when
+	// it is used up (see internal/resultbudget and result_budget_layout.go).
+	// columnsCounted is set when the header has been put in it.
+	budget         *resultbudget.Budget
+	columnsCounted bool
 
 	// bound is a query with parameters: sql is what is sent, with the
 	// placeholders of the driver, and args are the values for them (see
@@ -142,7 +144,7 @@ func isSchemaMutatingQuery(query string) bool {
 
 func (table *ResultsTable) beginEditorQuery(generation uint64) *editorQueryRun {
 	run := &editorQueryRun{generation: generation, started: time.Now(), database: table.GetDatabaseName()}
-	run.budget = resultbudget.New(table.resultMemoryBudget())
+	run.budget = resultbudget.NewMeasured(table.resultMemoryBudget(), resultbudget.NewMeasure(resultLayout()))
 	table.state.loadingMu.Lock()
 	if table.state.loadGeneration == generation {
 		run.cancel = table.state.loadingCancel
@@ -380,6 +382,13 @@ func (table *ResultsTable) renderEditorQueryBatch(ctx context.Context, run *edit
 	// are dropped and the stream is told to stop once this batch is shown.
 	budgetReached := false
 	if run.budget != nil {
+		// The columns come with the first batch, once; they are part of what the
+		// result keeps, and are never refused.
+		if len(batch.Columns) > 0 && !run.columnsCounted {
+			run.columnsCounted = true
+			run.budget.Account(batch.Columns)
+		}
+
 		admitted, exceeded := run.budget.Admit(batch.Rows)
 		batch.Rows = batch.Rows[:admitted]
 		budgetReached = exceeded

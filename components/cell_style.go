@@ -1,6 +1,8 @@
 package components
 
 import (
+	"sync"
+
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
@@ -139,6 +141,53 @@ func tableBaseColor() tcell.Color {
 // semanticColor is the color of the text of a cell that is NULL or empty, on
 // the rows. Anything else has the color of the text.
 func semanticColor(kind cellmark.Kind) tcell.Color {
+	key := semanticKey{kind: kind, primary: tview.Styles.PrimaryTextColor, null: app.Styles.JSONNullColor, inverse: app.Styles.InverseTextColor}
+	key.count = copy(key.backgrounds[:], rowBackgrounds())
+
+	semanticMemo.Lock()
+	color, found := semanticMemo.colors[key]
+	semanticMemo.Unlock()
+
+	if found {
+		return color
+	}
+
+	color = computeSemanticColor(kind)
+
+	semanticMemo.Lock()
+	if len(semanticMemo.colors) >= 64 { // a theme is changed a few times in a session
+		clear(semanticMemo.colors)
+	}
+
+	semanticMemo.colors[key] = color
+	semanticMemo.Unlock()
+
+	return color
+}
+
+// semanticKey is everything that the color of NULL and of the empty string is
+// made from: the same inputs give the same color, so it is worked out once. It is
+// not cheap (it measures contrast against every background, a power for every
+// channel), and a result of NULLs asked it for every one of its cells: 40 µs each,
+// 11 s for 10,000 rows of 30.
+type semanticKey struct {
+	kind                   cellmark.Kind
+	primary, null, inverse tcell.Color
+	backgrounds            [4]tcell.Color
+	count                  int
+}
+
+// selectedKey is the same for the cell of the cursor: its color is moved until it
+// reads on the background of the cursor.
+type selectedKey struct{ semantic, foreground, background tcell.Color }
+
+var semanticMemo = struct {
+	sync.Mutex
+	colors   map[semanticKey]tcell.Color
+	selected map[selectedKey]tcell.Color
+}{colors: map[semanticKey]tcell.Color{}, selected: map[selectedKey]tcell.Color{}}
+
+func computeSemanticColor(kind cellmark.Kind) tcell.Color {
 	primary := tview.Styles.PrimaryTextColor
 
 	var color tcell.Color
@@ -205,7 +254,23 @@ func tableSelectedStyle(quiet bool) tcell.Style {
 func selectedSemanticStyle(kind cellmark.Kind, quiet bool) tcell.Style {
 	foreground, background := selectionColors(quiet)
 
-	color := app.ReadableOn(semanticColor(kind), foreground, app.MinTextContrast, background)
+	key := selectedKey{semantic: semanticColor(kind), foreground: foreground, background: background}
+
+	semanticMemo.Lock()
+	color, found := semanticMemo.selected[key]
+	semanticMemo.Unlock()
+
+	if !found {
+		color = app.ReadableOn(key.semantic, foreground, app.MinTextContrast, background)
+
+		semanticMemo.Lock()
+		if len(semanticMemo.selected) >= 64 {
+			clear(semanticMemo.selected)
+		}
+
+		semanticMemo.selected[key] = color
+		semanticMemo.Unlock()
+	}
 
 	return tcell.StyleDefault.Background(background).Foreground(color).Italic(true)
 }

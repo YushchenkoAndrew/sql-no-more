@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
-	"github.com/jorgerojas26/lazysql/internal/resultbudget"
 )
 
 // BenchmarkPerfRenderFiftyThousand builds the cells of a result of 50,000 rows of
@@ -78,8 +77,10 @@ func BenchmarkPerfFrameLikeTheApplication(b *testing.B) {
 var perfSizes = []struct{ rows, columns int }{{1000, 30}, {10_000, 30}, {50_000, 10}, {10_000, 100}}
 
 // BenchmarkPerfBuildMatrix is the construction of the cells of a result, for each
-// size of the report, with the memory that it keeps and what the budget of
-// internal/resultbudget counts for the same rows.
+// size of the report, with the memory that the table keeps (not the text of the
+// rows, which the driver made). What the budget estimates for the same results,
+// the text and the table together, is set against the heap by
+// BenchmarkBudgetEstimateAgainstTheHeap.
 func BenchmarkPerfBuildMatrix(b *testing.B) {
 	for _, size := range perfSizes {
 		b.Run(fmt.Sprintf("%dx%d", size.rows, size.columns), func(b *testing.B) {
@@ -95,11 +96,6 @@ func BenchmarkPerfBuildMatrix(b *testing.B) {
 
 			b.StopTimer()
 
-			var estimated int64
-			for _, row := range records {
-				estimated += resultbudget.RowSize(row)
-			}
-
 			kept := retainedBytes(func() any {
 				table := newPerfTable()
 				table.addRowsFrom(records, 0)
@@ -108,7 +104,7 @@ func BenchmarkPerfBuildMatrix(b *testing.B) {
 			})
 
 			b.ReportMetric(float64(kept), "retained-B")
-			b.ReportMetric(float64(estimated), "budget-estimate-B")
+
 		})
 	}
 }
