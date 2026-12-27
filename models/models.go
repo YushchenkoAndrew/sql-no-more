@@ -294,6 +294,20 @@ type DatabaseTableColumn struct {
 type Query struct {
 	Query string
 	Args  []interface{}
+	// Row is set for a statement that must be about exactly one row.
+	Row *RowCheck
+}
+
+// RowCheck is how a transaction proves that a statement is about one row. When
+// it cannot, the transaction is rolled back.
+type RowCheck struct {
+	// CountQuery, when set, runs before the statement and must answer 1. It is
+	// for servers whose count of affected rows is not the count of matched rows.
+	CountQuery string
+	CountArgs  []interface{}
+	// MinAffected and MaxAffected bound the affected rows of the statement. A
+	// MaxAffected of 0 is no bound.
+	MinAffected, MaxAffected int64
 }
 
 type SidebarEditingCommitParams struct {

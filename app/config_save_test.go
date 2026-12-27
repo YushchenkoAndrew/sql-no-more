@@ -390,3 +390,41 @@ func TestSaveGlobalConfigKeepsOwnContentAndDropsPathKeys(t *testing.T) {
 		t.Errorf("theme = %v, want Preset light", table["theme"])
 	}
 }
+
+// A setting that is saved changes that setting only, and the file that holds
+// the passwords is private afterwards.
+func TestSavingASettingKeepsTheRestAndTheFilePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(credentialedGlobalConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := saveConfigKey(path, "theme", &ThemeConfig{Preset: "nord"}); err != nil {
+		t.Fatal(err)
+	}
+
+	table := readTable(t, path)
+	databases, ok := table["database"].([]any)
+	if !ok || len(databases) != 1 || databases[0].(map[string]any)["URL"] != "postgres://user:pass@host/db" {
+		t.Fatalf("the connections changed: %#v", table["database"])
+	}
+	if table["application"].(map[string]any)["DefaultPageSize"] != int64(50) {
+		t.Fatalf("the application settings changed: %#v", table["application"])
+	}
+
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, %v", info.Mode().Perm(), err)
+	}
+
+	// A file that cannot be read as a config is not written over.
+	if err := os.WriteFile(path, []byte("[[database]\nURL ="), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveConfigKey(path, "theme", &ThemeConfig{Preset: "nord"}); err == nil {
+		t.Fatal("a broken config was overwritten")
+	}
+	if got := readFile(t, path); got != "[[database]\nURL =" {
+		t.Fatalf("content = %q", got)
+	}
+}

@@ -118,6 +118,12 @@ func (table *ResultsTable) tableInputCapture(event *tcell.EventKey) *tcell.Event
 		if table.Menu != nil && table.Menu.GetSelectedOption() == 1 {
 			table.duplicateRow()
 		}
+	case commands.ResultPrev:
+		table.stepStatementResult(-1)
+		return nil
+	case commands.ResultNext:
+		table.stepStatementResult(1)
+		return nil
 	case commands.Search:
 		table.search()
 	case commands.NextFoundNode:

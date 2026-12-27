@@ -982,7 +982,9 @@ func TestMySQL_ExecutePendingChanges_PartialFailure(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM .* FOR UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectExec(fmt.Sprintf("UPDATE %s SET `value` = \\? WHERE `id` = \\?", mysql.formatTableName(testDBNameMySQL, testDBTableNameMySQL))).WithArgs("3", "1").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM .* FOR UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectExec(fmt.Sprintf("UPDATE %s SET `value` = \\? WHERE `id` = \\?", mysql.formatTableName(testDBNameMySQL, testDBTableNameMySQL))).WithArgs("4", "2").WillReturnError(errors.New("query error"))
 	mock.ExpectRollback()
 
@@ -1028,6 +1030,7 @@ func TestMySQL_ExecutePendingChanges_Error(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM .* FOR UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectExec(fmt.Sprintf("UPDATE %s SET `value` = \\? WHERE `id` = \\?", mysql.formatTableName(testDBNameMySQL, testDBTableNameMySQL))).WithArgs("3", "1").WillReturnError(errors.New("query error"))
 	mock.ExpectRollback()
 
@@ -1733,10 +1736,12 @@ func TestMySQL_ExecutePendingChanges(t *testing.T) {
 
 	// Set up transaction expectations
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM .* FOR UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectExec(fmt.Sprintf("UPDATE %s SET `name` = \\? WHERE `id` = \\?", mysql.formatTableName(testDBNameMySQL, testDBTableNameMySQL))).
 		WithArgs("New Name", 1).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM .* FOR UPDATE`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectExec(fmt.Sprintf("DELETE FROM %s WHERE `id` = \\?", mysql.formatTableName(testDBNameMySQL, testDBTableNameMySQL))).
 		WithArgs(2).
 		WillReturnResult(sqlmock.NewResult(0, 1))

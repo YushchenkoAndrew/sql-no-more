@@ -125,7 +125,7 @@ func TestColumnVisibilityTableIntegration(t *testing.T) {
 		table.refreshColumnVisibility()
 		table.Select(1, 1)
 	})
-	key(tcell.KeyRune, 'c')
+	key(tcell.KeyRune, 'i') // edit in place; c writes an UPDATE query
 	key(tcell.KeyTab, 0)
 	checkSelection(3)
 	key(tcell.KeyBacktab, 0)
@@ -143,11 +143,11 @@ func TestColumnVisibilityTableIntegration(t *testing.T) {
 		table.ReadOnly = true
 	})
 
-	key(tcell.KeyRune, 'V')
+	key(tcell.KeyRune, 'x')
 	App.QueueUpdate(func() {
 		name, _ := mainPages.GetFrontPage()
 		if name != "column-visibility" {
-			t.Error("V did not open column picker")
+			t.Error("x did not open column picker")
 		}
 	})
 	key(tcell.KeyRune, 'A')
@@ -219,7 +219,7 @@ func TestColumnVisibilityTableIntegration(t *testing.T) {
 			t.Error("new columns should be visible even on an empty table")
 		}
 		table.SetRecords([][]string{{"id", "secret"}})
-		if table.Table.GetColumnCount() != 1 || table.Table.GetCell(0, 0).Text != "id" {
+		if table.Table.GetColumnCount() != 1 || strings.TrimSpace(table.Table.GetCell(0, 0).Text) != "id" {
 			t.Error("stale preferences must leave at least one column visible")
 		}
 		table.Editor = &SQLEditor{}

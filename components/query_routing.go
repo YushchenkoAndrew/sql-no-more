@@ -6,8 +6,10 @@ import (
 	"github.com/jorgerojas26/lazysql/drivers"
 )
 
-// queryReturnsRows classifies editor queries, not their safety. Read-only
-// validation must still run independently before either execution path.
+// queryReturnsRows says whether a query may give rows, which decides how it is
+// run. It says nothing about whether the query changes anything: read-only
+// validation and the write guard run independently of it (EXEC and CALL give
+// rows and are treated by both as changes).
 func queryReturnsRows(query, provider string) bool {
 	tokens := sqlRoutingTokens(query, provider)
 	if len(tokens) == 0 {
@@ -15,16 +17,34 @@ func queryReturnsRows(query, provider string) bool {
 	}
 
 	switch tokens[0] {
-	case "select", "with", "explain", "show", "describe", "desc", "values", "pragma":
+	case "select", "with", "explain", "show", "describe", "desc", "values", "pragma",
+		"table", "exec", "execute", "call", "fetch":
 		return true
-	case "insert", "update", "delete":
+	case "insert", "update", "delete", "merge", "replace":
 		for _, token := range tokens[1:] {
-			if token == "returning" {
+			// SQL Server returns the changed rows with OUTPUT.
+			if token == "returning" || (token == "output" && provider == drivers.DriverMSSQL) {
 				return true
 			}
 		}
+	case "check", "checksum", "analyze", "optimize", "repair":
+		// Table maintenance of MySQL reports what it did as rows.
+		return provider == drivers.DriverMySQL
+	case "exists":
+		return provider == drivers.DriverClickHouse
 	}
-	return false
+
+	// SQL Server runs a procedure named first in a batch without EXEC.
+	return provider == drivers.DriverMSSQL &&
+		(strings.HasPrefix(tokens[0], "sp_") || strings.HasPrefix(tokens[0], "xp_"))
+}
+
+// runsProcedure says whether a query calls a procedure, which can give several
+// results.
+func runsProcedure(query, provider string) bool {
+	tokens := sqlRoutingTokens(query, provider)
+
+	return len(tokens) > 0 && (tokens[0] == "call" || tokens[0] == "exec" || tokens[0] == "execute")
 }
 
 // sqlRoutingTokens returns unquoted words for result-set routing. Comments and

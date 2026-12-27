@@ -70,13 +70,13 @@ func NewSaveQueryModal(connectionIdentifier, query string, onSave func()) *SaveQ
 func (sqm *SaveQueryModal) save() {
 	name := sqm.form.GetFormItem(0).(*tview.InputField).GetText()
 	if name == "" {
-		// TODO: Show an error message
+		showSavedQueryError("Enter a name for the query.")
 		return
 	}
 
 	err := saved.SaveQuery(sqm.connectionIdentifier, name, sqm.query)
 	if err != nil {
-		// TODO: Show an error message
+		showSavedQueryError("Could not save the query: " + err.Error())
 		return
 	}
 

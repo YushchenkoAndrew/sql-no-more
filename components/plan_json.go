@@ -17,9 +17,9 @@ func explainJSONQuery(query, provider string) (string, bool) {
 		return "", false
 	}
 
-	query = strings.TrimSpace(query)
-	for strings.HasSuffix(query, ";") {
-		query = strings.TrimSpace(strings.TrimSuffix(query, ";"))
+	query, one := oneStatement(query, provider)
+	if !one {
+		return "", false
 	}
 
 	tokens := sqlRoutingTokens(query, provider)
@@ -27,7 +27,7 @@ func explainJSONQuery(query, provider string) (string, bool) {
 		return "", false
 	}
 
-	if statementReads(tokens) {
+	if analyzable(query, provider, tokens) {
 		return "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, true
 	}
 

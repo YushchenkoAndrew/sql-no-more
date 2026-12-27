@@ -43,6 +43,10 @@ type editorQueryRun struct {
 	// lead are the statements of a script that run before the one in sql, each
 	// with its own values, in the same transaction when there is one.
 	lead []params.Bound
+	// script are the statements of a query that are run one at a time (see
+	// results_script.go), and wrap that they are one transaction.
+	script []params.Bound
+	wrap   bool
 
 	// tx is the transaction the query runs in, nil for one that runs on the pool
 	// as it always did (see tx_table.go).
@@ -646,6 +650,18 @@ func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editor
 		} else {
 			table.Pagination.SetPageInfo(rowCount, false)
 			table.SetQueryStatus("")
+			if len(result.Columns) == 0 {
+				table.SetQueryStatus(noRowsNotice)
+			}
+		}
+		if result.MoreResults {
+			provider := table.DBDriver.GetProvider()
+			n := max(result.SkippedResultSets, rowStatements(run, query, provider)-1)
+			notice := skippedResultsNotice(n)
+			if n < 1 && runsProcedure(query, provider) {
+				notice = "A procedure can give several results: only the first is shown"
+			}
+			table.SetQueryStatus(notice)
 		}
 		table.SetLoading(false)
 		table.showEditorQueryResults()
@@ -697,6 +713,9 @@ func (table *ResultsTable) runEditorDMLQuery(ctx context.Context, run *editorQue
 
 		table.SetResultsInfo(result)
 		table.SetQueryStatus("")
+		if n := rowStatements(run, query, table.DBDriver.GetProvider()); n > 0 {
+			table.SetQueryStatus(skippedResultsNotice(n))
+		}
 		table.SetLoading(false)
 		table.SetElapsed(elapsed)
 		// Clear filtering state before closing the quit confirmation: closing it

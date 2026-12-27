@@ -205,6 +205,7 @@ func (status *HelpStatus) SetStatusOnTree() {
 func (status *HelpStatus) SetStatusOnEditorView() {
 	status.UpdateText([]hint{
 		{label: "Run", cmd: commands.Execute},
+		{label: "Run one", cmd: commands.ExecuteStatement},
 		{label: "Complete", key: "<Ctrl-K>"},
 		{label: "Analyze", cmd: commands.Analyze},
 		{label: "Comment", key: "<Ctrl-/>"},

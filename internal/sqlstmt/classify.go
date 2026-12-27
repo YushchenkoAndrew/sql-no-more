@@ -130,7 +130,32 @@ func hasWord(words []word, from int, wanted ...string) bool {
 	return false
 }
 
+// statementStarters are the words that begin the statement that EXPLAIN ANALYZE
+// (or MariaDB's ANALYZE) runs.
+var statementStarters = map[string]bool{
+	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "MERGE": true,
+	"REPLACE": true, "WITH": true, "VALUES": true, "TABLE": true, "CREATE": true,
+	"EXECUTE": true, "DECLARE": true, "REFRESH": true,
+}
+
+// explained finds the statement that follows EXPLAIN or ANALYZE and says whether
+// running it writes. found is false when there is none.
+func explained(d Dialect, text string, tokens []Token, words []word) (writes, found bool) {
+	for i := 1; i < len(words); i++ {
+		if statementStarters[words[i].text] {
+			return classifyTokens(d, text, tokens[i:]).Writes, true
+		}
+	}
+
+	return false, false
+}
+
 func classifyTokens(d Dialect, text string, tokens []Token) Info {
+	// (SELECT ...) UNION (SELECT ...) is what its first word inside says.
+	for len(tokens) > 1 && tokens[0].Kind == Punct && text[tokens[0].Start:tokens[0].End] == "(" {
+		tokens = tokens[1:]
+	}
+
 	words := wordsOf(text, tokens)
 	if len(words) == 0 || words[0].text == "" {
 		return Info{Class: ClassUnknown, Writes: len(words) > 0}
@@ -159,13 +184,18 @@ func classifyTokens(d Dialect, text string, tokens []Token) Info {
 		}
 
 		return Info{Class: ClassRead, Writes: into}
-	case "VALUES", "TABLE", "SHOW", "DESCRIBE", "DESC":
+	case "VALUES", "TABLE", "SHOW":
 		return Info{Class: ClassRead}
-	case "EXPLAIN":
-		// EXPLAIN ANALYZE runs the statement it explains.
-		writes := hasWord(words, 1, "ANALYZE", "ANALYSE") && hasWord(words, 1, "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE")
+	case "EXPLAIN", "DESCRIBE", "DESC":
+		// EXPLAIN ANALYZE runs the statement it explains. DESCRIBE and DESC are
+		// the same statement in MySQL.
+		if !hasWord(words, 1, "ANALYZE", "ANALYSE") {
+			return Info{Class: ClassRead}
+		}
 
-		return Info{Class: ClassRead, Writes: writes}
+		writes, found := explained(d, text, tokens, words)
+
+		return Info{Class: ClassRead, Writes: writes || !found}
 	case "WITH":
 		return classifyWith(words)
 	case "INSERT", "REPLACE", "UPSERT":
@@ -210,7 +240,16 @@ func classifyTokens(d Dialect, text string, tokens []Token) Info {
 		}
 	case "RELEASE":
 		return Info{Class: ClassRelease}
-	case "SET", "USE", "PRAGMA", "RESET", "DISCARD", "LISTEN", "UNLISTEN", "DECLARE", "FETCH", "CLOSE", "PREPARE", "DEALLOCATE", "ANALYZE", "ANALYSE":
+	case "ANALYZE", "ANALYSE":
+		// MariaDB runs the statement of "ANALYZE DELETE ..."; elsewhere ANALYZE
+		// only gathers statistics.
+		writes := false
+		if d == MySQL || d == Generic {
+			writes, _ = explained(d, text, tokens, words)
+		}
+
+		return Info{Class: ClassOther, Writes: writes}
+	case "SET", "USE", "PRAGMA", "RESET", "DISCARD", "LISTEN", "UNLISTEN", "DECLARE", "FETCH", "CLOSE", "PREPARE", "DEALLOCATE":
 		// SET and the like change the session, not the data. PRAGMA can do both
 		// in SQLite (writable_schema); a pragma with = is a setting, so say it writes.
 		return Info{Class: ClassOther, Writes: first == "PRAGMA" && hasEquals(text, tokens)}
@@ -291,6 +330,15 @@ func classifyWith(words []word) Info {
 		}
 
 		break
+	}
+
+	// WITH ... SELECT ... INTO makes a table, as the SELECT alone does.
+	if !main.Writes {
+		for _, w := range words[1:] {
+			if w.depth == 0 && w.text == "INTO" {
+				main.Writes = true
+			}
+		}
 	}
 
 	if !main.Writes && hasWord(words, 1, "INSERT", "UPDATE", "DELETE", "MERGE") {

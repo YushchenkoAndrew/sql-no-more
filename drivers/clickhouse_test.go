@@ -240,8 +240,8 @@ func TestClickHouse_ExecutePendingChangesReportsAppliedPrefix(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `db`.`events` (`id`) VALUES (?)")).
 		WithArgs("1").
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	failure := errors.New("mutation failed")
-	mock.ExpectExec(regexp.QuoteMeta("ALTER TABLE `db`.`events` DELETE WHERE `id` = ?")).
+	failure := errors.New("insert failed")
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO `db`.`events` (`id`) VALUES (?)")).
 		WithArgs("2").
 		WillReturnError(failure)
 
@@ -254,10 +254,10 @@ func TestClickHouse_ExecutePendingChangesReportsAppliedPrefix(t *testing.T) {
 			Values:   []models.CellValue{{Column: "id", Value: "1", Type: models.String}},
 		},
 		{
-			Type:           models.DMLDeleteType,
-			Database:       "db",
-			Table:          "events",
-			PrimaryKeyInfo: []models.PrimaryKeyInfo{{Name: "id", Value: "2"}},
+			Type:     models.DMLInsertType,
+			Database: "db",
+			Table:    "events",
+			Values:   []models.CellValue{{Column: "id", Value: "2", Type: models.String}},
 		},
 	})
 	var partialErr *PartialExecutionError
@@ -305,5 +305,32 @@ func TestClickHouse_SchemasAndProgramming(t *testing.T) {
 	}
 	if db.SupportsProgramming() {
 		t.Fatal("ClickHouse should not support programming")
+	}
+}
+
+// An edit or a delete from the table is refused before anything runs, the
+// inserts beside it included.
+func TestClickHouse_ExecutePendingChangesRefusesRowChanges(t *testing.T) {
+	connection, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+
+	insert := models.DBDMLChange{Type: models.DMLInsertType, Database: "db", Table: "events", Values: []models.CellValue{{Column: "id", Value: "1", Type: models.String}}}
+	key := []models.PrimaryKeyInfo{{Name: "id", Value: "2"}}
+	db := &ClickHouse{Connection: connection}
+
+	for _, change := range []models.DBDMLChange{
+		{Type: models.DMLUpdateType, Database: "db", Table: "events", Values: insert.Values, PrimaryKeyInfo: key},
+		{Type: models.DMLDeleteType, Database: "db", Table: "events", PrimaryKeyInfo: key},
+	} {
+		err := db.ExecutePendingChanges(context.Background(), []models.DBDMLChange{insert, change})
+		if !errors.Is(err, errClickHouseRowChange) {
+			t.Errorf("error = %v", err)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

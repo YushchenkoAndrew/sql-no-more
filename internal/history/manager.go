@@ -13,6 +13,7 @@ import (
 
 	"github.com/jorgerojas26/lazysql/app"
 	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/atomicfile"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -176,7 +177,7 @@ func writeItems(historyFilePath, connectionIdentifier string, items []models.Que
 		return fmt.Errorf("failed to ensure history directory exists for %s: %w", connectionIdentifier, err)
 	}
 
-	if err := os.WriteFile(historyFilePath, data, 0600); err != nil { // 0600: rw for user only
+	if err := atomicfile.Write(historyFilePath, data); err != nil {
 		return fmt.Errorf("failed to write history file %s for %s: %w", historyFilePath, connectionIdentifier, err)
 	}
 

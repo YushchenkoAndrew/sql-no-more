@@ -44,6 +44,7 @@ const (
 	pageNameQueryHistory     string = "QueryHistoryModal"
 	pageNameSaveQuery        string = "SaveQueryModal"
 	pageNameSavedQueryDelete string = "SavedQueryDeleteModal"
+	pageNameSavedQueryError  string = "SavedQueryErrorModal"
 
 	// CSV Export
 	pageNameCSVExport        string = "CSVExportModal"

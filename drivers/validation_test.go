@@ -52,11 +52,11 @@ func TestIsQueryMutation(t *testing.T) {
 		{"create index", "CREATE INDEX idx ON users(name)", true},
 		{"create database", "CREATE DATABASE testdb", true},
 
-		// Temporary objects (should NOT be mutations - allowed)
-		{"create temp table", "CREATE TEMPORARY TABLE temp (id int)", false},
-		{"create temp table short", "CREATE TEMP TABLE temp (id int)", false},
-		{"create temp view", "CREATE TEMPORARY VIEW v AS SELECT 1", false},
-		{"create temp view short", "CREATE TEMP VIEW v AS SELECT 1", false},
+		// Temporary objects are still a CREATE: a read-only session refuses them
+		{"create temp table", "CREATE TEMPORARY TABLE temp (id int)", true},
+		{"create temp table short", "CREATE TEMP TABLE temp (id int)", true},
+		{"create temp view", "CREATE TEMPORARY VIEW v AS SELECT 1", true},
+		{"create temp view short", "CREATE TEMP VIEW v AS SELECT 1", true},
 
 		// Comments (should ignore comments)
 		{"select with single-line comment", "-- This is a comment\nSELECT * FROM users", false},
@@ -80,7 +80,7 @@ func TestIsQueryMutation(t *testing.T) {
 		{"create unique index", "CREATE UNIQUE INDEX idx ON users(name)", true},
 		{"create materialized view", "CREATE MATERIALIZED VIEW mv AS SELECT 1", true},
 		{"create or replace function", "CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ SELECT 1 $$", true},
-		{"create or replace temp view allowed", "CREATE OR REPLACE TEMPORARY VIEW v AS SELECT 1", false},
+		{"create or replace temp view", "CREATE OR REPLACE TEMPORARY VIEW v AS SELECT 1", true},
 
 		// Other mutations
 		{"replace", "REPLACE INTO users VALUES (1)", true},
@@ -121,7 +121,7 @@ func TestValidateQueryForReadOnly(t *testing.T) {
 		{"insert blocked", "INSERT INTO users VALUES (1)", true},
 		{"update blocked", "UPDATE users SET x=1", true},
 		{"delete blocked", "DELETE FROM users", true},
-		{"temp table allowed", "CREATE TEMP TABLE t (id int)", false},
+		{"temp table blocked", "CREATE TEMP TABLE t (id int)", true},
 		{"regular table blocked", "CREATE TABLE t (id int)", true},
 	}
 
@@ -167,7 +167,7 @@ func TestIsQueryMutationReadsWholeScripts(t *testing.T) {
 		{"ordinary comment holds a statement", sqlstmt.MySQL, "SELECT 1 /* ; DELETE FROM users */", false},
 		{"create unlogged table", sqlstmt.Postgres, "CREATE UNLOGGED TABLE t (id int)", true},
 		{"create sequence", sqlstmt.Postgres, "CREATE SEQUENCE s", true},
-		{"create temporary table", sqlstmt.Postgres, "CREATE TEMPORARY TABLE t (id int)", false},
+		{"create temporary table", sqlstmt.Postgres, "CREATE TEMPORARY TABLE t (id int)", true},
 		{"create temp sequence is still a create", sqlstmt.Postgres, "CREATE TEMP SEQUENCE s", true},
 		{"sql server bracket name", sqlstmt.SQLServer, "SELECT [delete] FROM t", false},
 		{"column named like a keyword prefix", sqlstmt.Postgres, "SELECT updated_at, deleted FROM t", false},

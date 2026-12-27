@@ -16,9 +16,9 @@ func TestConnectionInfoFromEachKindOfURL(t *testing.T) {
 	}{
 		{
 			name:     "postgres url",
-			conn:     models.Connection{URL: "postgres://root:s3cret@192.168.0.106:5432/focal?sslmode=disable"},
+			conn:     models.Connection{URL: "postgres://root:s3cret@db.example.com:5432/focal?sslmode=disable"},
 			provider: "postgres",
-			want:     connectionInfo{Provider: "PostgreSQL", Host: "192.168.0.106:5432", Database: "focal"},
+			want:     connectionInfo{Provider: "PostgreSQL", Host: "db.example.com:5432", Database: "focal"},
 		},
 		{
 			name:     "postgresql scheme, no port",

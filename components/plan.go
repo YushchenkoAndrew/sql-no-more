@@ -10,24 +10,32 @@ import (
 	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 )
 
-// analyzedQuery is the query Ctrl-A works on: the one that gave the results on
-// the screen, or else the text of the editor.
+// analyzedQuery is the statement Ctrl-A works on: the one that gave the results
+// on the screen, or, when that was a script or nothing has run, the statement of
+// the cursor in the editor. It is "" when there is no telling.
 func (table *ResultsTable) analyzedQuery() string {
 	if table.Editor == nil {
 		return ""
 	}
 
-	if query := table.state.lastEditorQuery; strings.TrimSpace(query) != "" {
+	if query := table.state.lastEditorQuery; len(sqlstmt.Split(table.dialect(), query)) == 1 {
 		return query
 	}
 
-	return table.Editor.GetText()
+	query, _ := table.Editor.pickStatement()
+
+	return query
 }
 
 // openAnalyze puts a copy of the query into a new editor tab and runs EXPLAIN
 // ANALYZE on it there. The query of the first tab stays as it is.
 func (table *ResultsTable) openAnalyze(query string) {
 	if strings.TrimSpace(query) == "" || table.Home == nil || table.DBDriver == nil {
+		return
+	}
+
+	if len(sqlstmt.Split(table.dialect(), query)) > 1 {
+		table.SetError("EXPLAIN runs one statement: put the cursor on it, or select only it", nil)
 		return
 	}
 

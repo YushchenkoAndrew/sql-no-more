@@ -29,6 +29,9 @@ type Transaction struct {
 	cancel  context.CancelFunc
 	release func()
 	caps    TransactionCaps
+	// drain is set where later result sets must be read one by one (see
+	// resultSetDrainer).
+	drain bool
 
 	mu   sync.Mutex
 	done bool
@@ -154,7 +157,12 @@ func (t *Transaction) Stream(ctx context.Context, query string, args []any, maxR
 		return QueryStreamResult{}, ErrTransactionDone
 	}
 
-	return streamBoundQueryWithScanner(ctx, t.tx, query, args, maxRows, onBatch, newQueryRowScanner())
+	var conn editorConnection = t.tx
+	if t.drain {
+		conn = resultSetDrainer{t.tx}
+	}
+
+	return streamBoundQueryWithScanner(ctx, conn, query, args, maxRows, onBatch, newQueryRowScanner())
 }
 
 // Exec runs a statement that gives no rows, and says how many it changed.

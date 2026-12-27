@@ -15,6 +15,8 @@ import (
 
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/internal/coltype"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -29,6 +31,8 @@ type ClickHouse struct {
 	Connection *sql.DB
 	Provider   string
 	PoolConfig models.ConnectionPoolConfig
+	// ReadOnly refuses the changes of the table view. No server setting is used.
+	ReadOnly bool
 }
 
 func (db *ClickHouse) TestConnection(ctx context.Context, urlstr string) error {
@@ -177,6 +181,11 @@ func (db *ClickHouse) GetIndexes(ctx context.Context, database, table string) ([
 }
 
 func (db *ClickHouse) GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) (PageResult, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.ClickHouse, where); err != nil {
+		return PageResult{}, fmt.Errorf("filter refused: %w", err)
+	}
+
 	if table == "" {
 		return PageResult{}, errors.New("table name is required")
 	}
@@ -358,7 +367,21 @@ func (db *ClickHouse) ExecuteBoundDMLStatement(ctx context.Context, _, query str
 // ExecutePendingChanges runs the changes one by one. ClickHouse has no
 // multi-statement transactions, so a partial execution error reports how many
 // changes the caller must remove before allowing a retry.
+var errClickHouseRowChange = errors.New("nothing was applied: ClickHouse cannot confirm that only one row would change. Write the ALTER TABLE statement in the SQL editor")
+
 func (db *ClickHouse) ExecutePendingChanges(ctx context.Context, changes []models.DBDMLChange) error {
+	if db.ReadOnly {
+		return errReadOnlyConnection
+	}
+	// A mutation reports no count of rows and the primary key is not unique, so
+	// nothing shows that an edit or a delete is about one row. Nothing at all is
+	// run when the batch holds one.
+	for _, change := range changes {
+		if change.Type != models.DMLInsertType {
+			return errClickHouseRowChange
+		}
+	}
+
 	queries := make([]models.Query, 0, len(changes))
 	for _, change := range changes {
 		query, err := db.buildChangeQuery(ctx, change, false)
@@ -574,6 +597,10 @@ func changeUsesCompositeType(change models.DBDMLChange, columnTypes map[string]s
 func (db *ClickHouse) clickHouseWhere(primaryKeyInfo []models.PrimaryKeyInfo, columnTypes map[string]string, preview bool, args *[]any) (string, error) {
 	where := make([]string, 0, len(primaryKeyInfo))
 	for _, primaryKey := range primaryKeyInfo {
+		if primaryKey.Value == nil {
+			where = append(where, db.FormatReference(primaryKey.Name)+" IS NULL")
+			continue
+		}
 		expression, err := db.clickHouseSQLValue(primaryKey.Value, models.String, columnTypes[primaryKey.Name], preview, args)
 		if err != nil {
 			return "", err
@@ -1128,6 +1155,11 @@ func (db *ClickHouse) GetEstimatedRowCount(ctx context.Context, database, table 
 	return &count.Int64, nil
 }
 func (db *ClickHouse) GetExactRowCount(ctx context.Context, database, table, where string) (int64, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.ClickHouse, where); err != nil {
+		return 0, fmt.Errorf("filter refused: %w", err)
+	}
+
 	if database == "" || table == "" {
 		return 0, errors.New("database and table names are required")
 	}

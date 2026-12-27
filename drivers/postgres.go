@@ -14,6 +14,8 @@ import (
 
 	"github.com/jorgerojas26/lazysql/helpers/logger"
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -24,6 +26,8 @@ type Postgres struct {
 	PreviousDatabase string
 	Urlstr           string
 	PoolConfig       models.ConnectionPoolConfig
+	// ReadOnly opens every session of the connection read-only (readonly.go).
+	ReadOnly bool
 }
 
 func (db *Postgres) TestConnection(ctx context.Context, urlstr string) error {
@@ -33,6 +37,12 @@ func (db *Postgres) TestConnection(ctx context.Context, urlstr string) error {
 func (db *Postgres) Connect(ctx context.Context, urlstr string) error {
 	ctx = contextOrBackground(ctx)
 	db.SetProvider(DriverPostgres)
+
+	if db.ReadOnly {
+		// A startup parameter: every session of the pool starts with it, and the
+		// connections to other databases, made from Urlstr, have it too.
+		urlstr = setURLParameter(urlstr, "default_transaction_read_only", "on")
+	}
 
 	connection, err := dburl.Open(urlstr)
 	if err != nil {
@@ -48,6 +58,9 @@ func (db *Postgres) Connect(ctx context.Context, urlstr string) error {
 
 	err = db.Connection.PingContext(ctx)
 	if err != nil {
+		if db.ReadOnly && strings.Contains(err.Error(), "unsupported startup parameter") {
+			return fmt.Errorf("the server or its pooler does not accept default_transaction_read_only, so a read-only session cannot be opened: %w", err)
+		}
 		return err
 	}
 
@@ -457,6 +470,11 @@ func (db *Postgres) GetIndexes(ctx context.Context, database, table string) ([][
 }
 
 func (db *Postgres) GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) (PageResult, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.Postgres, where); err != nil {
+		return PageResult{}, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if database == "" {
 		return PageResult{}, errors.New("database name is required")
@@ -595,6 +613,11 @@ func (db *Postgres) GetEstimatedRowCount(ctx context.Context, database, table st
 }
 
 func (db *Postgres) GetExactRowCount(ctx context.Context, database, table, where string) (int64, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.Postgres, where); err != nil {
+		return 0, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if database == "" {
 		return 0, errors.New("database name is required")
@@ -841,6 +864,9 @@ func (db *Postgres) ExecuteQuery(ctx context.Context, database, query string) ([
 }
 
 func (db *Postgres) ExecutePendingChanges(ctx context.Context, changes []models.DBDMLChange) error {
+	if db.ReadOnly {
+		return errReadOnlyConnection
+	}
 	ctx = contextOrBackground(ctx)
 	if len(changes) == 0 {
 		return nil
@@ -870,9 +896,13 @@ func (db *Postgres) ExecutePendingChanges(ctx context.Context, changes []models.
 		case models.DMLInsertType:
 			queries = append(queries, buildInsertQuery(formattedTableName, change.Values, db))
 		case models.DMLUpdateType:
-			queries = append(queries, buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db))
+			query := buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db)
+			query.Row = &models.RowCheck{MinAffected: 1, MaxAffected: 1}
+			queries = append(queries, query)
 		case models.DMLDeleteType:
-			queries = append(queries, buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db))
+			query := buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db)
+			query.Row = &models.RowCheck{MinAffected: 1, MaxAffected: 1}
+			queries = append(queries, query)
 		}
 	}
 

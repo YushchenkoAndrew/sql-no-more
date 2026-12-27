@@ -41,6 +41,11 @@ type QueryStreamResult struct {
 	ColumnInfo []coltype.Column
 	Rows       int
 	Truncated  bool
+	// MoreResults means that the server had more to send after the result that
+	// was read (the query held several statements): it is not shown.
+	// SkippedResultSets counts those with rows where they can be counted.
+	MoreResults       bool
+	SkippedResultSets int
 }
 
 // QueryStreamer is the driver-facing contract used by interactive SQL editor
@@ -136,10 +141,6 @@ func streamBoundQueryWithScanner(ctx context.Context, connection editorConnectio
 	// small reader goroutine. The unbuffered row channel preserves backpressure;
 	// the caller can still flush a partial batch on the timer while the reader
 	// waits for a slow next row.
-	type readResult struct {
-		err       error
-		truncated bool
-	}
 	rowCh := make(chan []string)
 	readerDone := make(chan readResult, 1)
 	readerStopped := make(chan struct{})
@@ -166,11 +167,7 @@ func streamBoundQueryWithScanner(ctx context.Context, connection editorConnectio
 				return
 			}
 			if !rows.Next() {
-				if err := rows.Err(); err != nil {
-					sendResult(readResult{err: err})
-				} else {
-					sendResult(readResult{})
-				}
+				sendResult(readLaterResults(rows, connection))
 				return
 			}
 
@@ -228,6 +225,7 @@ func streamBoundQueryWithScanner(ctx context.Context, connection editorConnectio
 			}
 
 		case read := <-readerDone:
+			result.MoreResults, result.SkippedResultSets = read.more, read.skipped
 			if read.err != nil {
 				return finish(read.err)
 			}
@@ -248,6 +246,53 @@ func streamBoundQueryWithScanner(ctx context.Context, connection editorConnectio
 			return finish(ctx.Err())
 		}
 	}
+}
+
+type readResult struct {
+	err       error
+	truncated bool
+	more      bool
+	skipped   int
+}
+
+// resultSetDrainer marks a connection whose later result sets must be read one
+// by one: closing on the first cancels the statements that follow it.
+type resultSetDrainer struct{ editorConnection }
+
+// readLaterResults ends a result that was read to its last row. A query with
+// several statements has more to send: it is received, so that every statement
+// runs and the error of a later one is not lost.
+func readLaterResults(rows *sql.Rows, connection editorConnection) readResult {
+	read := readResult{err: rows.Err()}
+	if read.err != nil {
+		return read
+	}
+
+	// database/sql closes the rows by itself when nothing follows.
+	if _, err := rows.Columns(); err != nil {
+		return read
+	}
+	read.more = true
+
+	if _, ok := connection.(resultSetDrainer); ok {
+		for rows.NextResultSet() {
+			if columns, err := rows.Columns(); err == nil && len(columns) > 0 {
+				read.skipped++
+			}
+			for rows.Next() {
+			}
+		}
+		read.err = rows.Err()
+
+		return read
+	}
+
+	// lib/pq and go-sql-driver/mysql receive the rest when the rows are closed,
+	// and return the error there. NextResultSet is not used for MySQL: after an
+	// error it waits for ever for packets that do not come.
+	read.err = rows.Close()
+
+	return read
 }
 
 // streamCell makes the cell of a value of an interactive result: the marker of

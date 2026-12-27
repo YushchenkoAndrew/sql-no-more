@@ -8,18 +8,20 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
 	// MSSQL driver
-	_ "github.com/microsoft/go-mssqldb"
 	// Azure AD auth support for Azure SQL (e.g. fedauth=ActiveDirectoryDefault)
-	_ "github.com/microsoft/go-mssqldb/azuread"
 	// Kerberos auth support on non-Windows (e.g. authenticator=krb5)
+	"github.com/google/uuid"
+	_ "github.com/microsoft/go-mssqldb"
+	_ "github.com/microsoft/go-mssqldb/azuread"
 	_ "github.com/microsoft/go-mssqldb/integratedauth/krb5"
 	"github.com/xo/dburl"
 
 	"github.com/jorgerojas26/lazysql/helpers/logger"
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/internal/coltype"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -29,6 +31,9 @@ type MSSQL struct {
 	PoolConfig      models.ConnectionPoolConfig
 	CurrentDatabase string
 	isAzureSQL      bool
+	// ReadOnly refuses the changes of the table view. SQL Server has no
+	// read-only session to open.
+	ReadOnly bool
 }
 
 // mssqlGUIDToUUID converts a 16-byte little-endian GUID from MSSQL
@@ -385,6 +390,11 @@ func (db *MSSQL) GetIndexes(ctx context.Context, database, table string) ([][]st
 }
 
 func (db *MSSQL) GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) (PageResult, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.SQLServer, where); err != nil {
+		return PageResult{}, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if database == "" {
 		return PageResult{}, errors.New("database name is required")
@@ -551,6 +561,11 @@ func (db *MSSQL) GetEstimatedRowCount(ctx context.Context, database, table strin
 }
 
 func (db *MSSQL) GetExactRowCount(ctx context.Context, database, table, where string) (int64, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.SQLServer, where); err != nil {
+		return 0, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if database == "" {
 		return 0, errors.New("database name is required")
@@ -678,7 +693,7 @@ func (db *MSSQL) StreamBoundQuery(ctx context.Context, database, query string, a
 	}
 	defer cleanup()
 
-	return streamBoundQueryWithScanner(ctx, conn, query, args, maxRows, onBatch, newQueryRowScanner())
+	return streamBoundQueryWithScanner(ctx, resultSetDrainer{conn}, query, args, maxRows, onBatch, newQueryRowScanner())
 }
 
 // BeginTransaction opens a transaction on a connection of its own, in the
@@ -689,7 +704,12 @@ func (db *MSSQL) BeginTransaction(ctx context.Context, database string) (*Transa
 		return nil, err
 	}
 
-	return beginTransaction(ctx, conn, cleanup, db.TransactionCaps())
+	tx, err := beginTransaction(ctx, conn, cleanup, db.TransactionCaps())
+	if tx != nil {
+		tx.drain = true
+	}
+
+	return tx, err
 }
 
 // TransactionCaps: SQL Server goes on after most errors, and its schema changes
@@ -753,6 +773,9 @@ func (db *MSSQL) ExecuteQuery(ctx context.Context, database, query string) ([][]
 }
 
 func (db *MSSQL) ExecutePendingChanges(ctx context.Context, changes []models.DBDMLChange) error {
+	if db.ReadOnly {
+		return errReadOnlyConnection
+	}
 	ctx = contextOrBackground(ctx)
 	var queries []models.Query
 
@@ -765,9 +788,13 @@ func (db *MSSQL) ExecutePendingChanges(ctx context.Context, changes []models.DBD
 		case models.DMLInsertType:
 			queries = append(queries, buildInsertQuery(formattedTableName, change.Values, db))
 		case models.DMLUpdateType:
-			queries = append(queries, buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db))
+			query := buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db)
+			query.Row = countedFirst(formattedTableName+" WITH (UPDLOCK, HOLDLOCK)", "", change.PrimaryKeyInfo, db, 1, 0)
+			queries = append(queries, query)
 		case models.DMLDeleteType:
-			queries = append(queries, buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db))
+			query := buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db)
+			query.Row = countedFirst(formattedTableName+" WITH (UPDLOCK, HOLDLOCK)", "", change.PrimaryKeyInfo, db, 1, 0)
+			queries = append(queries, query)
 		}
 	}
 

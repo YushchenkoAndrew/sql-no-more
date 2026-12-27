@@ -201,6 +201,32 @@ func (e *Editor) SelectionSpan(row int) (from, to int, newline, ok bool) {
 	return from, to, newline, true
 }
 
+// SelectionText returns the text of the visual selection, or false when there
+// is none.
+func (e *Editor) SelectionText() (string, bool) {
+	var (
+		selected strings.Builder
+		found    bool
+	)
+
+	for row, line := range e.lines {
+		from, to, newline, ok := e.SelectionSpan(row)
+		if !ok {
+			continue
+		}
+
+		found = true
+		from, to = min(from, len(line)), min(to, len(line))
+		selected.WriteString(line[from:to])
+
+		if newline {
+			selected.WriteByte('\n')
+		}
+	}
+
+	return selected.String(), found
+}
+
 // ---------------------------------------------------------------------------
 // Write access
 // ---------------------------------------------------------------------------

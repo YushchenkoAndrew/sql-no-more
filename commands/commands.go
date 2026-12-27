@@ -196,6 +196,13 @@ const (
 	YankMarkdown
 	YankJSON
 	YankCSV
+
+	// ExecuteStatement runs one statement of the editor.
+	ExecuteStatement
+
+	// ResultPrev and ResultNext go through the results of a script.
+	ResultPrev
+	ResultNext
 )
 
 func (c Command) String() string {
@@ -286,6 +293,12 @@ func (c Command) String() string {
 		return "SearchGlobal"
 	case Quit:
 		return "Quit"
+	case ResultPrev:
+		return "ResultPrev"
+	case ResultNext:
+		return "ResultNext"
+	case ExecuteStatement:
+		return "ExecuteStatement"
 	case Execute:
 		return "Execute"
 	case OpenInExternalEditor:

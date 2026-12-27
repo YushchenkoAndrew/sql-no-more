@@ -16,6 +16,9 @@ type ResultsTableFilter struct {
 	Label         *tview.TextView
 	currentFilter string
 	subscribers   []chan models.StateChange
+	// accept says whether a WHERE clause may be used, and tells the person why
+	// when it may not. The table sets it. It runs on the event loop.
+	accept func(where string) bool
 }
 
 func NewResultsFilter() *ResultsTableFilter {
@@ -41,9 +44,14 @@ func NewResultsFilter() *ResultsTableFilter {
 		switch key {
 		case tcell.KeyEnter:
 			if recordsFilter.Input.GetText() != "" {
-				recordsFilter.currentFilter = "WHERE " + recordsFilter.Input.GetText()
-				recordsFilter.Publish("WHERE " + recordsFilter.Input.GetText())
-
+				where := "WHERE " + recordsFilter.Input.GetText()
+				// A refused filter is not kept: the count, the export and the
+				// profile read the current filter too.
+				if recordsFilter.accept != nil && !recordsFilter.accept(where) {
+					return
+				}
+				recordsFilter.currentFilter = where
+				recordsFilter.Publish(where)
 			}
 		case tcell.KeyEscape:
 			if recordsFilter.Input.GetText() == "" {

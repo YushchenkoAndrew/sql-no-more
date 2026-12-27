@@ -99,7 +99,7 @@ sql-no-more -c ./my.toml         # exactly this config file (an error if it is m
 sql-no-more --no-config          # no project file (.sql-no-more.toml)
 sql-no-more --theme nord         # a theme for this run
 sql-no-more connect postgres -H localhost -p 5432 -U app -d focal   # asks for the password
-sql-no-more connect postgres -H 192.168.0.106 -U root -d focal -W 'my secret'   # a password as an argument
+sql-no-more connect postgres -H db.example.com -U app -d shop -W 'my secret'        # a password as an argument
 sql-no-more connect sqlite --database ./database.db
 sql-no-more connect focal        # a connection by its name
 sql-no-more postgres://app@localhost/focal   # a URL, as always
@@ -148,10 +148,11 @@ Everything is in [docs/configuration.md](docs/configuration.md#the-project-file)
 | --- | --- |
 | `Ctrl-R` `F5` `Ctrl-Enter` `Alt-Enter` | run the query |
 | `Enter` in Normal mode | run the query |
+| `F8` | run only the statement under the cursor, or the selection |
 | `Ctrl-K` in Insert mode | open or take a completion |
 | `Ctrl-/` | comment the line or selection |
 | `Ctrl-Backspace` `Alt-Backspace` | delete the word before the cursor (Insert mode) |
-| `Ctrl-A` | `EXPLAIN ANALYZE` in a new tab |
+| `Ctrl-A` | `EXPLAIN ANALYZE` of the selection or the statement under the cursor, in a new tab |
 | `Esc` | leave Insert (in Normal mode it does nothing; `Ctrl-J` goes to the results) |
 
 **Tree**
@@ -170,6 +171,7 @@ Everything is in [docs/configuration.md](docs/configuration.md#the-project-file)
 | --- | --- |
 | `/` `n` `N` | fuzzy search · next · previous match |
 | `v` `V` | select columns · rows |
+| `(` `)` | after a script: the result of the statement before · after |
 | `-` `=` | sort the column of the cursor, descending · ascending (`J` `K` too) |
 | `Space` · `V` | mark a row · select rows downwards (`Space` marks them all). The marks are what `y` copies |
 | `y w` | copy the value of the cell (an empty string is copied as nothing, `NULL` as `NULL`). Rebind the keys after `y` in `[keymap.yank]` |
@@ -376,8 +378,25 @@ The connection form has an Environment field too. A tag is shown: ` PROD ` in re
 - **The answer is yours.** `y` runs it; `n` or `Esc` does not (nothing is run, and nothing is put in the history); `Enter` and every other key do nothing, and there is no timeout. Keys: `[keymap.guard]`.
 - **In a transaction** (`F6`) a plain change is not asked about, a dangerous one is asked as a yes or no, and the question says it can be rolled back. On MySQL a schema change commits by itself, so it is asked about in full.
 - **Rows changed** are shown after a statement runs (`12 rows affected`), and are in the query history and in the log of a transaction.
-- **The table.** Changes made in the table (`Ctrl-S`) keep their preview and their question, which names the environment. They change rows by their key.
+- **The table.** Changes made in the table (`Ctrl-S`) keep their preview and their question, which names the environment. They change rows by their key, and exactly one row each (see [row changes](#read-only-connections-and-row-changes)).
 - **It is a net for mistakes**, not a security boundary: it does not read what a stored procedure does, and whoever can edit the configuration can turn it off. A read-only connection (`ReadOnly`) is still the way to forbid changes.
+
+## Running statements and scripts
+
+`Ctrl-R`, `F5` and `Enter` run the whole editor, or the selection when there is one. `F8` runs one statement: the one under the cursor (between two statements, the one below). A trigger or a routine with `BEGIN … END` is one statement. Where the text cannot be split safely (SQL Server control flow, MySQL `DELIMITER`) nothing is run and the status says why: select the text instead.
+
+- **PostgreSQL and SQLite** run the statements of a script one at a time, so each keeps its result: `(` and `)` go through them. A script stops at the first error and names it. PostgreSQL still applies all of a script or nothing, as when the script is sent in one piece; SQLite keeps the statements before the failure, as before.
+- **SQL Server and MySQL** get the script in one piece, and only one result is shown. The status says when there was more.
+- **`EXPLAIN`** (`Ctrl-A`) takes exactly one statement.
+- `EXEC`, `CALL` and `TABLE name` show their rows. A read-only connection still refuses `EXEC` and `CALL`, and write protection still asks about them.
+
+## Read-only connections and row changes
+
+A read-only connection (`ReadOnly` or `--read-only`) checks every statement before it is sent. PostgreSQL, MySQL/MariaDB and SQLite are also opened with a read-only session. SQL Server and ClickHouse have the check only. Neither check knows what your own functions do: **an account that only has `SELECT` is the one complete protection.**
+
+The filter box takes a `WHERE` condition only. A semicolon, a comment, or a clause that would add a statement or a query next to it is refused.
+
+A change made in the table must hit exactly one row, or the whole batch is rolled back. A table with no primary key is matched on all its columns; identical rows cannot be changed there. ClickHouse cannot say how many rows a change hits, so it refuses updates and deletes from the table (inserts work, and the `UPDATE` / `DELETE` queries can still be generated and run by hand).
 
 ## Transactions in the editor
 

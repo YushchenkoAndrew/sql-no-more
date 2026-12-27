@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/jorgerojas26/lazysql/drivers"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 )
 
 // explainQuery wraps the query in the EXPLAIN of the database. ANALYZE runs the
@@ -12,9 +14,9 @@ import (
 // DELETE is explained, never run. The second result is false when the database
 // has no EXPLAIN that fits in one statement.
 func explainQuery(query, provider string) (string, bool) {
-	query = strings.TrimSpace(query)
-	for strings.HasSuffix(query, ";") {
-		query = strings.TrimSpace(strings.TrimSuffix(query, ";"))
+	query, one := oneStatement(query, provider)
+	if !one {
+		return "", false
 	}
 
 	tokens := sqlRoutingTokens(query, provider)
@@ -26,7 +28,7 @@ func explainQuery(query, provider string) (string, bool) {
 		return query, true
 	}
 
-	reads := statementReads(tokens)
+	reads := analyzable(query, provider, tokens)
 
 	switch provider {
 	case drivers.DriverPostgres:
@@ -44,6 +46,35 @@ func explainQuery(query, provider string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// oneStatement is the query without its ; when it is exactly one statement.
+// EXPLAIN goes in front of the first statement only, so whatever followed it
+// would run as it is.
+func oneStatement(query, provider string) (string, bool) {
+	dialect := sqlstmt.DialectOf(provider)
+	if len(sqlstmt.Split(dialect, query)) != 1 {
+		return "", false
+	}
+
+	var statement strings.Builder
+	for _, token := range sqlstmt.Scan(dialect, query) {
+		if token.Kind != sqlstmt.Semicolon {
+			statement.WriteString(token.Text(query))
+		}
+	}
+
+	return strings.TrimSpace(statement.String()), true
+}
+
+// analyzable says whether EXPLAIN ANALYZE, which runs the statement, may be
+// asked for: it reads, writes nothing (not by SELECT ... INTO either) and calls
+// no function that changes something.
+func analyzable(query, provider string, tokens []string) bool {
+	dialect := sqlstmt.DialectOf(provider)
+
+	return statementReads(tokens) && !sqlstmt.Classify(dialect, query).Writes &&
+		writeguard.SideEffectCall(query, sqlstmt.Scan(dialect, query)) == ""
 }
 
 // planKind tells how a line of a plan is shown.

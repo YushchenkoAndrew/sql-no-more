@@ -12,6 +12,7 @@ import (
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/internal/colprofile"
 	"github.com/jorgerojas26/lazysql/internal/coltype"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 )
 
 // profileCells are the values of a column of the records, without the header.
@@ -185,6 +186,9 @@ func (table *ResultsTable) wholeProfileAsker(ctx context.Context, column int) fu
 	where := ""
 	if table.Filter != nil {
 		where = table.Filter.GetCurrentFilter()
+	}
+	if writeguard.CheckFilter(table.dialect(), where) != nil {
+		return nil
 	}
 
 	queries, ok := wholeProfileQueries(table.DBDriver.FormatReference, table.GetTableName(), table.GetColumnNameByIndex(column), where)

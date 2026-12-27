@@ -8,12 +8,16 @@ import (
 	"strings"
 
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
 type SQLite struct {
 	Connection *sql.DB
 	Provider   string
+	// ReadOnly opens the database with PRAGMA query_only (readonly.go).
+	ReadOnly bool
 }
 
 func (db *SQLite) TestConnection(ctx context.Context, urlstr string) (err error) {
@@ -23,6 +27,10 @@ func (db *SQLite) TestConnection(ctx context.Context, urlstr string) (err error)
 func (db *SQLite) Connect(ctx context.Context, urlstr string) (err error) {
 	ctx = contextOrBackground(ctx)
 	db.SetProvider(DriverSqlite)
+
+	if db.ReadOnly {
+		urlstr = addURLParameter(urlstr, "_pragma", "query_only(1)")
+	}
 
 	db.Connection, err = sql.Open("sqlite", urlstr)
 	if err != nil {
@@ -372,6 +380,11 @@ func (db *SQLite) GetIndexes(ctx context.Context, _, table string) (results [][]
 }
 
 func (db *SQLite) GetRecords(ctx context.Context, _, table, where, sort string, offset, limit int) (PageResult, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.SQLite, where); err != nil {
+		return PageResult{}, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if table == "" {
 		return PageResult{}, errors.New("table name is required")
@@ -459,6 +472,11 @@ func (db *SQLite) GetEstimatedRowCount(_ context.Context, _, _ string) (*int64, 
 }
 
 func (db *SQLite) GetExactRowCount(ctx context.Context, _, table, where string) (int64, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.SQLite, where); err != nil {
+		return 0, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if table == "" {
 		return 0, errors.New("table name is required")
@@ -610,6 +628,9 @@ func (db *SQLite) ExecuteBoundDMLStatement(ctx context.Context, _, query string,
 }
 
 func (db *SQLite) ExecutePendingChanges(ctx context.Context, changes []models.DBDMLChange) error {
+	if db.ReadOnly {
+		return errReadOnlyConnection
+	}
 	ctx = contextOrBackground(ctx)
 	var queries []models.Query
 
@@ -622,9 +643,13 @@ func (db *SQLite) ExecutePendingChanges(ctx context.Context, changes []models.DB
 		case models.DMLInsertType:
 			queries = append(queries, buildInsertQuery(formattedTableName, change.Values, db))
 		case models.DMLUpdateType:
-			queries = append(queries, buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db))
+			query := buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db)
+			query.Row = &models.RowCheck{MinAffected: 1, MaxAffected: 1}
+			queries = append(queries, query)
 		case models.DMLDeleteType:
-			queries = append(queries, buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db))
+			query := buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db)
+			query.Row = &models.RowCheck{MinAffected: 1, MaxAffected: 1}
+			queries = append(queries, query)
 		}
 	}
 

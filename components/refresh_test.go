@@ -14,6 +14,10 @@ import (
 	"github.com/jorgerojas26/lazysql/models"
 )
 
+func (d *refreshCallDriver) DMLChangeToQueryString(models.DBDMLChange) (string, error) {
+	return "UPDATE t SET a = 1", nil
+}
+
 type refreshCallDriver struct {
 	schemaProgrammingMock
 

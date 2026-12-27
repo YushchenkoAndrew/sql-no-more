@@ -8,6 +8,7 @@ import (
 	"github.com/rivo/tview"
 
 	"github.com/jorgerojas26/lazysql/drivers"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
 )
 
 func TestQueryReturnsRowsQuotedTextAndComments(t *testing.T) {
@@ -121,7 +122,7 @@ func TestQueryReturnsRowsDialects(t *testing.T) {
 }
 
 func TestEditorRoutingUsesSQLiteCommentRules(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useThrowawayConfigDir(t)
 	db := &drivers.SQLite{}
 	if err := db.Connect(context.Background(), ":memory:"); err != nil {
 		t.Fatal(err)
@@ -140,5 +141,44 @@ func TestEditorRoutingUsesSQLiteCommentRules(t *testing.T) {
 	rows := editorUIValue(table.GetRecords)
 	if len(rows) != 2 || len(rows[0]) != 1 || rows[0][0] != "answer" || len(rows[1]) != 1 || rows[1][0] != "42" {
 		t.Fatalf("editor rows = %v, want [[answer] [42]]", rows)
+	}
+}
+
+// Whether a statement gives rows and whether it changes something are two
+// questions: EXEC and CALL give rows and are never taken for reads.
+func TestRowReturningForms(t *testing.T) {
+	for _, c := range []struct {
+		query, provider string
+		rows, readOnly  bool
+	}{
+		{"TABLE users", drivers.DriverPostgres, true, true},
+		{"  -- all of them\nTABLE public.users ORDER BY id LIMIT 3", drivers.DriverPostgres, true, true},
+		{"TABLE users", drivers.DriverMySQL, true, true},
+		{"EXEC dbo.report @year = 2026", drivers.DriverMSSQL, true, false},
+		{"execute sp_who", drivers.DriverMSSQL, true, false},
+		{"sp_help 'users'", drivers.DriverMSSQL, true, false},
+		{"EXEC ('DELETE FROM users')", drivers.DriverMSSQL, true, false},
+		{"EXECUTE prepared_delete(1)", drivers.DriverPostgres, true, false},
+		{"CALL add_user('a')", drivers.DriverPostgres, true, false},
+		{"CALL report()", drivers.DriverMySQL, true, false},
+		{"DELETE FROM a OUTPUT deleted.* WHERE id = 1", drivers.DriverMSSQL, true, false},
+		{"MERGE INTO a USING b ON a.id = b.id WHEN MATCHED THEN DELETE RETURNING *", drivers.DriverPostgres, true, false},
+		{"OPTIMIZE TABLE users", drivers.DriverMySQL, true, false},
+		{"EXISTS TABLE users", drivers.DriverClickHouse, true, false},
+		{"UPDATE a SET output = 1", drivers.DriverPostgres, false, false},
+		{"UPDATE a SET x = 'output'", drivers.DriverMSSQL, false, false},
+		{"sp_help", drivers.DriverPostgres, false, false},
+		{"VACUUM users", drivers.DriverPostgres, false, false},
+	} {
+		if got := queryReturnsRows(c.query, c.provider); got != c.rows {
+			t.Errorf("%s %q: gives rows = %v, want %v", c.provider, c.query, got, c.rows)
+		}
+
+		if c.rows {
+			err := drivers.ValidateQueryForReadOnlyIn(sqlstmt.DialectOf(c.provider), c.query)
+			if (err == nil) != c.readOnly {
+				t.Errorf("%s %q: read-only allows it = %v, want %v (%v)", c.provider, c.query, err == nil, c.readOnly, err)
+			}
+		}
 	}
 }

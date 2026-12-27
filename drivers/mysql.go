@@ -13,6 +13,8 @@ import (
 
 	"github.com/jorgerojas26/lazysql/helpers/logger"
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
+	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -21,16 +23,16 @@ type MySQL struct {
 	Provider        string
 	PoolConfig      models.ConnectionPoolConfig
 	CurrentDatabase string
+	// ReadOnly opens every session of the connection read-only (readonly.go).
+	ReadOnly bool
 }
 
 func (db *MySQL) TestConnection(ctx context.Context, urlstr string) (err error) {
 	return db.Connect(ctx, urlstr)
 }
 
-func (db *MySQL) Connect(ctx context.Context, urlstr string) (err error) {
-	ctx = contextOrBackground(ctx)
-	db.SetProvider(DriverMySQL)
-
+// open opens the pool and makes sure that the server answers.
+func (db *MySQL) open(ctx context.Context, urlstr string) (err error) {
 	db.Connection, err = dburl.Open(urlstr)
 	if err != nil {
 		return err
@@ -41,9 +43,29 @@ func (db *MySQL) Connect(ctx context.Context, urlstr string) (err error) {
 		return err
 	}
 
-	err = db.Connection.PingContext(ctx)
-	if err != nil {
+	if err = db.Connection.PingContext(ctx); err != nil {
 		_ = db.Connection.Close()
+		return err
+	}
+
+	return nil
+}
+
+func (db *MySQL) Connect(ctx context.Context, urlstr string) (err error) {
+	ctx = contextOrBackground(ctx)
+	db.SetProvider(DriverMySQL)
+
+	if !db.ReadOnly {
+		err = db.open(ctx, urlstr)
+	} else {
+		// MySQL and MariaDB 11.1 know transaction_read_only, older MariaDB
+		// tx_read_only. The driver sets it on every new session.
+		err = db.open(ctx, setURLParameter(urlstr, "transaction_read_only", "1"))
+		if err != nil && strings.Contains(err.Error(), "Unknown system variable") {
+			err = db.open(ctx, setURLParameter(urlstr, "tx_read_only", "1"))
+		}
+	}
+	if err != nil {
 		return err
 	}
 
@@ -429,6 +451,11 @@ func (db *MySQL) GetIndexes(ctx context.Context, database, table string) (result
 }
 
 func (db *MySQL) GetRecords(ctx context.Context, database, table, where, sort string, offset, limit int) (PageResult, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.MySQL, where); err != nil {
+		return PageResult{}, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if table == "" {
 		return PageResult{}, errors.New("table name is required")
@@ -542,6 +569,11 @@ func (db *MySQL) GetEstimatedRowCount(ctx context.Context, database, table strin
 }
 
 func (db *MySQL) GetExactRowCount(ctx context.Context, database, table, where string) (int64, error) {
+	// The filter is typed by the person: it must be one condition and no more.
+	if err := writeguard.CheckFilter(sqlstmt.MySQL, where); err != nil {
+		return 0, fmt.Errorf("filter refused: %w", err)
+	}
+
 	ctx = contextOrBackground(ctx)
 	if database == "" {
 		return 0, errors.New("database name is required")
@@ -694,6 +726,9 @@ func (db *MySQL) ExecuteBoundDMLStatement(ctx context.Context, database, query s
 }
 
 func (db *MySQL) ExecutePendingChanges(ctx context.Context, changes []models.DBDMLChange) error {
+	if db.ReadOnly {
+		return errReadOnlyConnection
+	}
 	ctx = contextOrBackground(ctx)
 	var queries []models.Query
 
@@ -706,9 +741,13 @@ func (db *MySQL) ExecutePendingChanges(ctx context.Context, changes []models.DBD
 		case models.DMLInsertType:
 			queries = append(queries, buildInsertQuery(formattedTableName, change.Values, db))
 		case models.DMLUpdateType:
-			queries = append(queries, buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db))
+			query := buildUpdateQuery(formattedTableName, change.Values, change.PrimaryKeyInfo, db)
+			query.Row = countedFirst(formattedTableName, " FOR UPDATE", change.PrimaryKeyInfo, db, 0, 1)
+			queries = append(queries, query)
 		case models.DMLDeleteType:
-			queries = append(queries, buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db))
+			query := buildDeleteQuery(formattedTableName, change.PrimaryKeyInfo, db)
+			query.Row = countedFirst(formattedTableName, " FOR UPDATE", change.PrimaryKeyInfo, db, 1, 1)
+			queries = append(queries, query)
 		}
 	}
 

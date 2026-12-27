@@ -21,6 +21,8 @@ type SavedQueriesState struct {
 
 // SavedQueriesComponent is a component that displays saved queries.
 type SavedQueriesComponent struct {
+	// loadError is why the queries could not be read, "" when they were.
+	loadError            string
 	Primitive            tview.Primitive
 	state                *SavedQueriesState
 	table                *tview.Table
@@ -82,7 +84,11 @@ func NewSavedQueriesComponent(connectionIdentifier string, onSelect func(query s
 			app.App.SetFocus(sqc.filterInput)
 		case commands.Copy:
 			row, _ := sqc.table.GetSelection()
-			queryStr := sqc.table.GetCell(row, 1).GetReference().(string)
+			// The header of an empty list has no query to copy.
+			queryStr, ok := sqc.table.GetCell(row, 1).GetReference().(string)
+			if !ok {
+				return event
+			}
 
 			clipboard := lib.NewClipboard()
 
@@ -128,7 +134,8 @@ func (sqc *SavedQueriesComponent) handleDelete() {
 			if buttonLabel == "Yes" {
 				err := saved.DeleteSavedQuery(sqc.connectionIdentifier, selectedQuery.Name)
 				if err != nil {
-					// TODO: Show error
+					mainPages.RemovePage(pageNameSavedQueryDelete)
+					showSavedQueryError("Could not delete the query: " + err.Error())
 					return
 				}
 				sqc.loadQueries()
@@ -142,9 +149,10 @@ func (sqc *SavedQueriesComponent) handleDelete() {
 
 func (sqc *SavedQueriesComponent) loadQueries() {
 	queries, err := saved.ReadSavedQueries(sqc.connectionIdentifier)
+	sqc.loadError = ""
 	if err != nil {
-		// TODO: Show error
-		return
+		sqc.loadError = "Could not read the saved queries: " + err.Error()
+		logger.Error("Reading saved queries failed", map[string]any{"error": err.Error()})
 	}
 	sqc.originalQueries = queries
 	sqc.populateTable(queries)
@@ -153,6 +161,15 @@ func (sqc *SavedQueriesComponent) loadQueries() {
 func (sqc *SavedQueriesComponent) populateTable(queries []models.SavedQuery) {
 	sqc.table.Clear()
 	sqc.displayedQueries = queries
+
+	if sqc.loadError != "" {
+		sqc.table.SetCell(0, 0, tview.NewTableCell(tview.Escape(sqc.loadError)).
+			SetSelectable(false).
+			SetTextColor(app.Styles.TertiaryTextColor).
+			SetExpansion(1))
+
+		return
+	}
 
 	headers := []string{"Name", "Query"}
 	for c, header := range headers {

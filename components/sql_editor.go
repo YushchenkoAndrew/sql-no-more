@@ -1,6 +1,7 @@
 package components
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -377,6 +378,40 @@ func (e *SQLEditor) PasteHandler() func(text string, setFocus func(p tview.Primi
 	}
 }
 
+// run sends a query to be run.
+func (e *SQLEditor) run(query string) {
+	e.markRunStarted()
+	e.Publish(eventSQLEditorQuery, query)
+	// Running a query ends the typing: back to Normal mode.
+	e.ed.EnterNormal()
+	e.syncMode()
+}
+
+// pickStatement is the one statement to work on: the selected text, or the
+// statement of the cursor. The status line says which it was when the editor
+// holds more than that, and why there is none.
+func (e *SQLEditor) pickStatement() (string, bool) {
+	if selected, ok := e.ed.SelectionText(); ok {
+		e.notice, e.noticeError = "Ran the selection", false
+		return selected, strings.TrimSpace(selected) != ""
+	}
+
+	picked, found, err := sqlstmt.At(e.dialect, e.GetText(), e.ed.CursorOffset())
+	switch {
+	case err != nil:
+		e.notice, e.noticeError = err.Error(), true
+		return "", false
+	case !found:
+		return "", false
+	case picked.Of > 1:
+		e.notice, e.noticeError = fmt.Sprintf("Ran statement %d of %d", picked.Number, picked.Of), false
+	default:
+		e.notice = ""
+	}
+
+	return picked.Text, true
+}
+
 // handleKey is the whole key pipeline. Everything happens synchronously, so
 // the state a key sees is always the state the previous key left behind.
 func (e *SQLEditor) handleKey(event *tcell.EventKey) {
@@ -421,15 +456,30 @@ func (e *SQLEditor) handleKey(event *tcell.EventKey) {
 		return
 	case commands.Analyze:
 		e.hideAutocomplete()
-		e.Publish(eventSQLEditorAnalyze, e.GetText())
+		// EXPLAIN is of one statement: the selection, or that of the cursor.
+		if query, ok := e.pickStatement(); ok {
+			e.Publish(eventSQLEditorAnalyze, query)
+		}
+		return
+	case commands.ExecuteStatement:
+		e.hideAutocomplete()
+		if query, ok := e.pickStatement(); ok {
+			e.run(query)
+		}
 		return
 	case commands.Execute:
 		e.hideAutocomplete()
-		e.markRunStarted()
-		e.Publish(eventSQLEditorQuery, e.GetText())
-		// Running a query ends the typing: back to Normal mode.
-		e.ed.EnterNormal()
-		e.syncMode()
+		query := e.GetText()
+		if selected, ok := e.ed.SelectionText(); ok {
+			if strings.TrimSpace(selected) == "" {
+				return
+			}
+			query = selected
+			e.notice, e.noticeError = "Ran the selection", false
+		} else {
+			e.notice = ""
+		}
+		e.run(query)
 		return
 	}
 

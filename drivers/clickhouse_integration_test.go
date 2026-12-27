@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/jorgerojas26/lazysql/internal/cellmark"
@@ -202,8 +201,21 @@ func TestClickHouse_Integration(t *testing.T) {
 			t.Fatalf("DMLChangeToQueryString: %v", err)
 		}
 	}
-	if err := db.ExecutePendingChanges(context.Background(), changes); err != nil {
+	if err := db.ExecutePendingChanges(context.Background(), changes); !errors.Is(err, errClickHouseRowChange) {
+		t.Fatalf("ExecutePendingChanges with an edit and a delete: %v", err)
+	}
+	if err := db.ExecutePendingChanges(context.Background(), changes[:1]); err != nil {
 		t.Fatalf("ExecutePendingChanges: %v", err)
+	}
+	// The statements that the person gets for the edit and the delete.
+	for _, change := range changes[1:] {
+		statement, err := db.DMLChangeToQueryString(change)
+		if err != nil {
+			t.Fatalf("DMLChangeToQueryString: %v", err)
+		}
+		if _, err := db.Connection.ExecContext(clickHouseMutationContext(context.Background()), statement); err != nil {
+			t.Fatalf("executing %q: %v", statement, err)
+		}
 	}
 
 	results, _, err = db.ExecuteQuery(context.Background(), "", "SELECT id, name, note IS NULL AS note_is_null, score, attrs FROM "+database+".events ORDER BY id")
@@ -295,8 +307,7 @@ func TestClickHouse_Integration(t *testing.T) {
 		t.Fatalf("updated escaped identifier record: %v, %v", oddPage.Rows, err)
 	}
 
-	// Mutations are not supported on the TinyLog engine. Verify that a prior
-	// successful insert is reported so the caller can remove it before retrying.
+	// Verify that a prior successful insert is reported so the caller can remove it before retrying.
 	err = db.ExecutePendingChanges(context.Background(), []models.DBDMLChange{
 		{
 			Type:     models.DMLInsertType,
@@ -310,15 +321,15 @@ func TestClickHouse_Integration(t *testing.T) {
 			},
 		},
 		{
-			Type:           models.DMLDeleteType,
-			Database:       database,
-			Table:          "logs",
-			PrimaryKeyInfo: []models.PrimaryKeyInfo{{Name: "msg", Value: "hello"}},
+			Type:     models.DMLInsertType,
+			Database: database,
+			Table:    "logs",
+			Values:   []models.CellValue{{Column: "missing", Value: "hello", Type: models.String}},
 		},
 	})
 	var partialErr *PartialExecutionError
-	if !errors.As(err, &partialErr) || partialErr.Applied != 1 || !strings.Contains(err.Error(), "TinyLog") {
-		t.Fatalf("expected one applied change before TinyLog error, got %v", err)
+	if !errors.As(err, &partialErr) || partialErr.Applied != 1 {
+		t.Fatalf("expected one applied change before the failing insert, got %v", err)
 	}
 	var inserted int
 	if err := db.Connection.QueryRow("SELECT count() FROM " + database + ".events WHERE id = 5").Scan(&inserted); err != nil || inserted != 1 {

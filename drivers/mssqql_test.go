@@ -387,6 +387,7 @@ func TestMSSQL_ExecutePendingChanges(t *testing.T) {
 		},
 	}
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM .* WITH \(UPDLOCK, HOLDLOCK\)`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	// Verify exact escaped query string
 	mock.ExpectExec(fmt.Sprintf(
 		"UPDATE \\[%s\\] SET \\[name\\] = \\@p1 WHERE \\[id\\] = \\@p2",

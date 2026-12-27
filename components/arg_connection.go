@@ -53,15 +53,15 @@ func InitFromConnection(connection models.Connection) error {
 	var newDBDriver drivers.Driver
 	switch connection.Provider {
 	case drivers.DriverMySQL:
-		newDBDriver = &drivers.MySQL{PoolConfig: poolConfig}
+		newDBDriver = &drivers.MySQL{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	case drivers.DriverPostgres:
-		newDBDriver = &drivers.Postgres{PoolConfig: poolConfig}
+		newDBDriver = &drivers.Postgres{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	case drivers.DriverSqlite:
-		newDBDriver = &drivers.SQLite{}
+		newDBDriver = &drivers.SQLite{ReadOnly: connection.ReadOnly}
 	case drivers.DriverMSSQL:
-		newDBDriver = &drivers.MSSQL{PoolConfig: poolConfig}
+		newDBDriver = &drivers.MSSQL{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	case drivers.DriverClickHouse:
-		newDBDriver = &drivers.ClickHouse{PoolConfig: poolConfig}
+		newDBDriver = &drivers.ClickHouse{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	default:
 		return fmt.Errorf("could not handle database driver %s", connection.Provider)
 	}

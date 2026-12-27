@@ -58,8 +58,8 @@ func queriesInTransaction(ctx context.Context, db *sql.DB, queries []models.Quer
 		}
 	}()
 
-	for _, query := range queries {
-		if _, err := trx.ExecContext(ctx, query.Query, query.Args...); err != nil {
+	for i, query := range queries {
+		if err := execChecked(ctx, trx, i+1, query); err != nil {
 			return err
 		}
 	}
@@ -115,41 +115,15 @@ func buildInsertQuery(formattedTableName string, values []models.CellValue, driv
 func buildUpdateQueryString(sanitizedTableName string, colNames []string, args []any, primaryKeyInfo []models.PrimaryKeyInfo, driver Driver) string {
 	queryStr := "UPDATE " + sanitizedTableName
 
-	sanitizedColNames := make([]string, len(colNames))
 	for i, colName := range colNames {
-		sanitizedColNames[i] = driver.FormatReference(colName)
-	}
-
-	sanitizedPrimaryKeyInfo := make([]models.PrimaryKeyInfo, len(primaryKeyInfo))
-	for i, pki := range primaryKeyInfo {
-		sanitizedPrimaryKeyInfo[i] = models.PrimaryKeyInfo{
-			Name:  driver.FormatReference(pki.Name),
-			Value: driver.FormatArgForQueryString(pki.Value),
-		}
-	}
-
-	sanitizedArgs := make([]any, len(args))
-	for i, arg := range args {
-		sanitizedArgs[i] = driver.FormatArgForQueryString(arg)
-	}
-
-	for i, sanitizedColName := range sanitizedColNames {
+		separator := ", "
 		if i == 0 {
-			queryStr += fmt.Sprintf(" SET %s = %s", sanitizedColName, sanitizedArgs[i])
-		} else {
-			queryStr += fmt.Sprintf(", %s = %s", sanitizedColName, sanitizedArgs[i])
+			separator = " SET "
 		}
+		queryStr += fmt.Sprintf("%s%s = %s", separator, driver.FormatReference(colName), driver.FormatArgForQueryString(args[i]))
 	}
 
-	for i, sanitizedPki := range sanitizedPrimaryKeyInfo {
-		if i == 0 {
-			queryStr += fmt.Sprintf(" WHERE %s = %s", sanitizedPki.Name, sanitizedPki.Value)
-		} else {
-			queryStr += fmt.Sprintf(" AND %s = %s", sanitizedPki.Name, sanitizedPki.Value)
-		}
-	}
-
-	return queryStr
+	return queryStr + keyConditionString(primaryKeyInfo, driver)
 }
 
 func buildUpdateQuery(sanitizedTableName string, values []models.CellValue, primaryKeyInfo []models.PrimaryKeyInfo, driver Driver) models.Query {
@@ -179,14 +153,6 @@ func buildUpdateQuery(sanitizedTableName string, values []models.CellValue, prim
 		}
 	}
 
-	sanitizedPrimaryKeyInfo := make([]models.PrimaryKeyInfo, len(primaryKeyInfo))
-	for i, primaryKey := range primaryKeyInfo {
-		sanitizedPrimaryKeyInfo[i] = models.PrimaryKeyInfo{
-			Name:  driver.FormatReference(primaryKey.Name),
-			Value: primaryKey.Value,
-		}
-	}
-
 	queryStr := "UPDATE " + sanitizedTableName
 
 	for i, sanitizedCol := range sanitizedCols {
@@ -199,17 +165,9 @@ func buildUpdateQuery(sanitizedTableName string, values []models.CellValue, prim
 		}
 	}
 
-	for i, sanitizedPki := range sanitizedPrimaryKeyInfo {
-		placeholder := driver.FormatPlaceholder(len(argsWithoutDefaults) + i + 1)
-		reference := sanitizedPki.Name
-
-		if i == 0 {
-			queryStr += fmt.Sprintf(" WHERE %s = %s", reference, placeholder)
-		} else {
-			queryStr += fmt.Sprintf(" AND %s = %s", reference, placeholder)
-		}
-		sanitizedArgs = append(sanitizedArgs, sanitizedPki.Value)
-	}
+	where, whereArgs := keyCondition(primaryKeyInfo, driver, len(argsWithoutDefaults)+1)
+	queryStr += where
+	sanitizedArgs = append(sanitizedArgs, whereArgs...)
 
 	logger.Info("buildUpdateQueryString", map[string]any{"queryStr": queryStr, "sanitizedArgs": sanitizedArgs})
 
@@ -222,25 +180,7 @@ func buildUpdateQuery(sanitizedTableName string, values []models.CellValue, prim
 }
 
 func buildDeleteQueryString(sanitizedTableName string, primaryKeyInfo []models.PrimaryKeyInfo, driver Driver) string {
-	queryStr := "DELETE FROM " + sanitizedTableName
-
-	sanitizedPrimaryKeyInfo := make([]models.PrimaryKeyInfo, len(primaryKeyInfo))
-	for i, pki := range primaryKeyInfo {
-		sanitizedPrimaryKeyInfo[i] = models.PrimaryKeyInfo{
-			Name:  driver.FormatReference(pki.Name),
-			Value: driver.FormatArgForQueryString(pki.Value),
-		}
-	}
-
-	for i, sanitizedPki := range sanitizedPrimaryKeyInfo {
-		if i == 0 {
-			queryStr += fmt.Sprintf(" WHERE %s = %s", sanitizedPki.Name, sanitizedPki.Value)
-		} else {
-			queryStr += fmt.Sprintf(" AND %s = %s", sanitizedPki.Name, sanitizedPki.Value)
-		}
-	}
-
-	return queryStr
+	return "DELETE FROM " + sanitizedTableName + keyConditionString(primaryKeyInfo, driver)
 }
 
 func buildDeleteQuery(formattedTableName string, primaryKeyInfo []models.PrimaryKeyInfo, driver Driver) models.Query {
@@ -248,40 +188,12 @@ func buildDeleteQuery(formattedTableName string, primaryKeyInfo []models.Primary
 		return models.Query{Query: "", Args: nil}
 	}
 
-	queryStr := "DELETE FROM " + formattedTableName
-	args := make([]any, len(primaryKeyInfo))
-
-	sanitizedPrimaryKeyInfo := sanitizePrimaryKeyInfo(primaryKeyInfo, driver)
-
-	for i, sanitizedPki := range sanitizedPrimaryKeyInfo {
-		placeholder := driver.FormatPlaceholder(i + 1)
-		reference := sanitizedPki.Name
-
-		if i == 0 {
-			queryStr += fmt.Sprintf(" WHERE %s = %s", reference, placeholder)
-		} else {
-			queryStr += fmt.Sprintf(" AND %s = %s", reference, placeholder)
-		}
-		args[i] = sanitizedPki.Value
-	}
+	where, args := keyCondition(primaryKeyInfo, driver, 1)
 
 	return models.Query{
-		Query: queryStr,
+		Query: "DELETE FROM " + formattedTableName + where,
 		Args:  args,
 	}
-}
-
-func sanitizePrimaryKeyInfo(primaryKeyInfo []models.PrimaryKeyInfo, driver Driver) []models.PrimaryKeyInfo {
-	sanitizedPrimaryKeyInfo := []models.PrimaryKeyInfo{}
-
-	for _, pki := range primaryKeyInfo {
-		sanitizedPrimaryKeyInfo = append(sanitizedPrimaryKeyInfo, models.PrimaryKeyInfo{
-			Name:  driver.FormatReference(pki.Name),
-			Value: pki.Value,
-		})
-	}
-
-	return sanitizedPrimaryKeyInfo
 }
 
 func getColNamesAndArgsAsString(values []models.CellValue) ([]string, []any) {

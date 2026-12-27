@@ -246,15 +246,15 @@ func (cs *ConnectionSelection) Connect(connection models.Connection) *tview.Appl
 
 	switch connection.Provider {
 	case drivers.DriverMySQL:
-		newDBDriver = &drivers.MySQL{PoolConfig: poolConfig}
+		newDBDriver = &drivers.MySQL{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	case drivers.DriverPostgres:
-		newDBDriver = &drivers.Postgres{PoolConfig: poolConfig}
+		newDBDriver = &drivers.Postgres{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	case drivers.DriverSqlite:
-		newDBDriver = &drivers.SQLite{}
+		newDBDriver = &drivers.SQLite{ReadOnly: connection.ReadOnly}
 	case drivers.DriverMSSQL:
-		newDBDriver = &drivers.MSSQL{PoolConfig: poolConfig}
+		newDBDriver = &drivers.MSSQL{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	case drivers.DriverClickHouse:
-		newDBDriver = &drivers.ClickHouse{PoolConfig: poolConfig}
+		newDBDriver = &drivers.ClickHouse{PoolConfig: poolConfig, ReadOnly: connection.ReadOnly}
 	default:
 		usage.ConnectionFailed(telemetry.Driver)
 		errorMsg := fmt.Sprintf("Unsupported database provider: '%s'. Valid providers are: mysql, postgres, sqlite3, sqlserver, clickhouse", connection.Provider)

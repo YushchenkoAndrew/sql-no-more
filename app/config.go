@@ -11,6 +11,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/jorgerojas26/lazysql/drivers"
+	"github.com/jorgerojas26/lazysql/internal/atomicfile"
 	"github.com/jorgerojas26/lazysql/internal/projectcfg"
 	"github.com/jorgerojas26/lazysql/models"
 )
@@ -658,14 +659,8 @@ func saveConfigTable(configFile string, table map[string]any, key string, value 
 		return err
 	}
 
-	file, err := os.Create(configFile)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-
-	_, err = file.Write(data)
-	return err
+	// A write that fails leaves the file that was there.
+	return atomicfile.Write(configFile, data)
 }
 
 // readConfigTable reads a config file as written on disk, without expanding

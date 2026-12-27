@@ -1,6 +1,7 @@
 package saved
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jorgerojas26/lazysql/app"
 	"github.com/jorgerojas26/lazysql/helpers/logger"
+	"github.com/jorgerojas26/lazysql/internal/atomicfile"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -154,14 +156,13 @@ func writeSavedQueries(connectionIdentifier string, queries []models.SavedQuery)
 		return err
 	}
 
-	file, err := os.Create(filePath)
-	if err != nil {
-		return fmt.Errorf("failed to create saved queries file %s: %w", filePath, err)
-	}
-	defer file.Close()
-
-	encoder := toml.NewEncoder(file)
-	return encoder.Encode(struct {
+	var data bytes.Buffer
+	err = toml.NewEncoder(&data).Encode(struct {
 		Queries []models.SavedQuery `toml:"queries"`
 	}{Queries: queries})
+	if err != nil {
+		return fmt.Errorf("failed to encode saved queries: %w", err)
+	}
+
+	return atomicfile.Write(filePath, data.Bytes())
 }

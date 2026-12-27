@@ -4,8 +4,21 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jorgerojas26/lazysql/internal/cellmark"
 	"github.com/jorgerojas26/lazysql/models"
 )
+
+// keyValue is a cell of the records as the value to look a row up by: nil for
+// NULL, which a condition has to ask for with IS NULL, and the text of the cell
+// without the marks of internal/cellmark otherwise.
+func keyValue(cell string) any {
+	text, kind := cellmark.Decode(cell)
+	if kind == cellmark.IsNull {
+		return nil
+	}
+
+	return text
+}
 
 // primaryKeyInfo makes the WHERE of a row: its primary key columns, or every
 // column when the key is not known or is not part of the result.
@@ -19,7 +32,7 @@ func primaryKeyInfo(headers, row, primaryKeys []string) []models.PrimaryKeyInfo 
 			break
 		}
 
-		info = append(info, models.PrimaryKeyInfo{Name: name, Value: row[index]})
+		info = append(info, models.PrimaryKeyInfo{Name: name, Value: keyValue(row[index])})
 	}
 
 	if len(info) > 0 {
@@ -31,7 +44,7 @@ func primaryKeyInfo(headers, row, primaryKeys []string) []models.PrimaryKeyInfo 
 			break
 		}
 
-		info = append(info, models.PrimaryKeyInfo{Name: name, Value: row[index]})
+		info = append(info, models.PrimaryKeyInfo{Name: name, Value: keyValue(row[index])})
 	}
 
 	return info

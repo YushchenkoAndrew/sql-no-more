@@ -22,7 +22,7 @@ func (table *ResultsTable) refusedByReadOnly(query string) bool {
 	if err := drivers.ValidateQueryForReadOnlyIn(table.dialect(), query); err != nil {
 		table.Editor.NoteRunResult(true)
 		App.QueueUpdateDraw(func() {
-			table.SetError("Cannot execute mutation query: Connection is in read-only mode", nil)
+			table.SetError("Cannot execute mutation query: Connection is in read-only mode.\n"+err.Error(), nil)
 			table.SetLoading(false)
 		})
 
@@ -62,6 +62,8 @@ func (table *ResultsTable) dispatchEditorRun(query string, bound *params.Bound, 
 		return
 	}
 
+	script, wrap := table.scriptSteps(query, bound, lead, tx != nil)
+
 	// Clear existing records immediately for SQL editor queries and start
 	// a cancellable loading cycle on the UI goroutine. The active query is
 	// registered in the same update so Escape cannot observe a gap between
@@ -75,6 +77,7 @@ func (table *ResultsTable) dispatchEditorRun(query string, bound *params.Bound, 
 
 		ctx, generation = table.startLoad()
 		table.state.lastEditorQuery = ""
+		table.state.script = nil
 		table.state.lastEditorQueryReplaySafe = false
 		table.state.editorResultAvailable = false
 		table.state.resultPartial = false
@@ -98,7 +101,10 @@ func (table *ResultsTable) dispatchEditorRun(query string, bound *params.Bound, 
 		}
 	})
 
-	if isSelect {
+	if len(script) > 0 {
+		run.script, run.wrap = script, wrap
+		go table.runEditorScript(ctx, run, query)
+	} else if isSelect {
 		go table.runEditorStreamQuery(ctx, run, query)
 	} else {
 		go table.runEditorDMLQuery(ctx, run, query)

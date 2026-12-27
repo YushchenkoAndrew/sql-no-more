@@ -161,6 +161,8 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Char: 'v'}, Cmd: cmd.ColumnRange, Description: "Select cells sideways in the row; Esc cancels"},
 			Bind{Key: Key{Char: 'V'}, Cmd: cmd.RowRange, Description: "Select a live row range downwards; Esc cancels"},
 			Bind{Key: Key{Char: ' '}, Cmd: cmd.RowSelect, Description: "Toggle row or commit visual range"},
+			Bind{Key: Key{Char: '('}, Cmd: cmd.ResultPrev, Description: "The result of the statement before, after a script"},
+			Bind{Key: Key{Char: ')'}, Cmd: cmd.ResultNext, Description: "The result of the statement after, after a script"},
 			Bind{Key: Key{Char: 'o'}, Cmd: cmd.AppendNewRow, Description: "Append new row"},
 			Bind{Key: Key{Char: 'O'}, Cmd: cmd.DuplicateRow, Description: "Duplicate row"},
 			Bind{Key: Key{Char: 'J'}, Cmd: cmd.SortDesc, Description: "Sort descending"},
@@ -203,7 +205,8 @@ var Keymaps = KeymapSystem{
 			Bind{Key: Key{Code: tcell.KeyEnter}, Cmd: cmd.ForeignKeyJump, Description: "Jump to the referenced row (foreign key)"},
 		},
 		EditorGroup: {
-			Bind{Key: Key{Code: tcell.KeyCtrlR}, Cmd: cmd.Execute, Description: "Execute query"},
+			Bind{Key: Key{Code: tcell.KeyCtrlR}, Cmd: cmd.Execute, Description: "Execute query (only the selected text, when there is a selection)"},
+			Bind{Key: Key{Code: tcell.KeyF8}, Cmd: cmd.ExecuteStatement, Description: "Execute only the statement under the cursor (or the selection)"},
 			Bind{Key: Key{Code: tcell.KeyF5}, Cmd: cmd.Execute, Description: "Execute query"},
 			Bind{Key: Key{Code: tcell.KeyCtrlJ}, Cmd: cmd.Execute, Description: "Execute query (Ctrl-Enter, in terminals that send it as Ctrl-J)"},
 			Bind{Key: Key{Code: tcell.KeyCtrlA}, Cmd: cmd.Analyze, Description: "Open a new tab that runs EXPLAIN ANALYZE on a copy of the query"},

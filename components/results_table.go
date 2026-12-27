@@ -12,6 +12,7 @@ import (
 	"github.com/jorgerojas26/lazysql/app"
 	"github.com/jorgerojas26/lazysql/drivers"
 	"github.com/jorgerojas26/lazysql/internal/coltype"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 	"github.com/jorgerojas26/lazysql/models"
 )
 
@@ -63,6 +64,8 @@ type ResultsTableState struct {
 	// kept; it is zero while the result is the one the database gave.
 	shownSnapshot         time.Time
 	editorResultAvailable bool
+	// script are the results of a script, one for each statement.
+	script *scriptResults
 	// openPlanWhenReady says that the query of this tab is an EXPLAIN that the
 	// key E asked for: the tree of its plan opens when it has run.
 	openPlanWhenReady bool
@@ -285,6 +288,13 @@ func NewResultsTable(listOfDBChanges *[]models.DBDMLChange, tree *Tree, dbdriver
 func (table *ResultsTable) WithFilter() *ResultsTable {
 	menu := NewResultsTableMenu()
 	filter := NewResultsFilter()
+	filter.accept = func(where string) bool {
+		err := writeguard.CheckFilter(table.dialect(), where)
+		if err != nil {
+			table.SetError("Filter refused: "+err.Error(), nil)
+		}
+		return err == nil
+	}
 
 	table.Menu = menu
 	table.Filter = filter

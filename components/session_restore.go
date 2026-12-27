@@ -13,6 +13,7 @@ import (
 	"github.com/jorgerojas26/lazysql/internal/history"
 	"github.com/jorgerojas26/lazysql/internal/session"
 	"github.com/jorgerojas26/lazysql/internal/sqlstmt"
+	"github.com/jorgerojas26/lazysql/internal/writeguard"
 )
 
 const sessionSaveEvery = 3 * time.Second
@@ -44,19 +45,10 @@ func sessionFilePath(connectionIdentifier string) (string, error) {
 }
 
 // restorableFilter says whether a filter that was read from the file may be put
-// back: it must be one expression, without a second statement or a comment,
-// as a filter that was typed is.
+// back: the same check as for a filter that is typed. A file can be edited by
+// hand, and the filter is written into queries.
 func restorableFilter(dialect sqlstmt.Dialect, where string) bool {
-	for _, token := range sqlstmt.Scan(dialect, where) {
-		switch {
-		case token.Kind == sqlstmt.Semicolon, token.Kind == sqlstmt.LineComment, token.Kind == sqlstmt.BlockComment:
-			return false
-		case token.Flags&sqlstmt.Unterminated != 0:
-			return false
-		}
-	}
-
-	return true
+	return writeguard.CheckFilter(dialect, where) == nil
 }
 
 // collectSession reads what is open. It runs on the event loop.
