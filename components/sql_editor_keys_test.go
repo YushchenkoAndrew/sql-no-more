@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
+	"github.com/jorgerojas26/lazysql/app"
+	"github.com/jorgerojas26/lazysql/commands"
 	"github.com/jorgerojas26/lazysql/internal/vimedit"
 )
 
@@ -493,5 +496,136 @@ func TestCtrlBackspaceDeletesAWordInTheEditor(t *testing.T) {
 
 	if key, _ := toVimKey(editorKey(tcell.KeyBackspace2)); key != (vimedit.Key{Code: vimedit.KeyBackspace}) {
 		t.Errorf("plain Backspace gives %+v", key)
+	}
+}
+
+func TestCtrlHGoesToTheTreeExceptWhileTyping(t *testing.T) {
+	editor := NewSQLEditor("")
+	app.App.SetRoot(editor, true)
+	app.App.SetFocus(editor)
+	ctrlH := editorKey(tcell.KeyCtrlH)
+
+	typeEditor(editor, "SELECT name")
+	if homeAllowsWhileTyping(focusEditor, commands.MoveLeft, ctrlH) {
+		t.Fatal("Insert mode: the key deletes a word and must stay in the editor")
+	}
+
+	pressEditor(editor, editorKey(tcell.KeyEscape))
+	if !homeAllowsWhileTyping(focusEditor, commands.MoveLeft, ctrlH) {
+		t.Fatal("Normal mode: the key goes to the tree")
+	}
+	if got := editor.GetText(); got != "SELECT name" {
+		t.Fatalf("text = %q, it must not change", got)
+	}
+}
+
+func TestEditorDeleteWordKeepsTheQuote(t *testing.T) {
+	for _, keys := range []string{"0dw", "0de", "0cw", "bdw"} {
+		editor := NewSQLEditor("")
+		typeEditor(editor, "dmlsdmms'")
+		pressEditor(editor, editorKey(tcell.KeyEscape))
+
+		typeEditor(editor, keys)
+		if got := editor.GetText(); got != "'" {
+			t.Errorf("%s: text = %q, want the quote left", keys, got)
+		}
+	}
+}
+
+// drawnEditor is an editor drawn on a screen, so it knows where its text is.
+func drawnEditor(t *testing.T, text string) *SQLEditor {
+	t.Helper()
+
+	screen := tcell.NewSimulationScreen("")
+	if err := screen.Init(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(screen.Fini)
+
+	editor := NewSQLEditor("")
+	editor.SetText(text, false)
+	editor.SetRect(10, 5, 40, 8)
+	editor.Draw(screen)
+
+	return editor
+}
+
+func clickEditor(editor *SQLEditor, column, line int) {
+	x, y, _, _ := editor.GetInnerRect()
+	event := tcell.NewEventMouse(x+column, y+line, tcell.Button1, tcell.ModNone)
+	editor.MouseHandler()(tview.MouseLeftDown, event, func(tview.Primitive) {})
+}
+
+func TestEditorClickMovesTheCursor(t *testing.T) {
+	editor := drawnEditor(t, "SELECT id\n\tFROM users\nпривіт world")
+
+	for _, test := range []struct{ column, line, row, col int }{
+		{3, 0, 0, 3},
+		{0, 1, 1, 0},
+		{1, 1, 1, 0},  // the second cell of the tab
+		{2, 1, 1, 1},  // the F after it
+		{2, 2, 2, 4},  // two bytes to a letter
+		{30, 0, 0, 9}, // past the end of the line
+		{2, 4, 2, 4},  // below the text: the last line
+	} {
+		clickEditor(editor, test.column, test.line)
+
+		row, col := editor.ed.Cursor()
+		if row != test.row || col != test.col {
+			t.Errorf("click %d,%d: cursor %d,%d, want %d,%d", test.column, test.line, row, col, test.row, test.col)
+		}
+	}
+
+	// In Normal mode the cursor stays on a character.
+	pressEditor(editor, editorKey(tcell.KeyEscape))
+	clickEditor(editor, 30, 0)
+	if _, col := editor.ed.Cursor(); col != 8 {
+		t.Errorf("Normal mode, past the end: col %d, want 8", col)
+	}
+
+	// A click drops a selection.
+	typeEditor(editor, "v")
+	clickEditor(editor, 0, 1)
+	if editor.vimMode != VimModeNormal {
+		t.Errorf("mode = %v, want Normal", editor.vimMode)
+	}
+
+	// The status line is not text.
+	clickEditor(editor, 3, 5)
+	if row, col := editor.ed.Cursor(); row != 1 || col != 0 {
+		t.Errorf("status line: cursor moved to %d,%d", row, col)
+	}
+}
+
+func TestClickWhileTypingDoesNotLeaveTheEditor(t *testing.T) {
+	editor := drawnEditor(t, "")
+
+	app.App.SetRoot(editor, true)
+	app.App.SetFocus(editor)
+
+	outside := tcell.NewEventMouse(1, 1, tcell.Button1, tcell.ModNone)
+	home := &Home{Flex: tview.NewFlex(), LeftWrapper: tview.NewFlex()}
+
+	typeEditor(editor, "se")
+	for _, action := range []tview.MouseAction{tview.MouseLeftDown, tview.MouseLeftUp, tview.MouseLeftClick} {
+		if !home.strayTap(action, outside) {
+			t.Fatalf("action %v right after typing should be dropped", action)
+		}
+	}
+
+	x, y, _, _ := editor.GetInnerRect()
+	if home.strayTap(tview.MouseLeftDown, tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone)) {
+		t.Fatal("a click in the editor is never dropped")
+	}
+
+	editor.typedAt = time.Now().Add(-strayTapWindow)
+	if home.strayTap(tview.MouseLeftDown, outside) || home.strayTap(tview.MouseLeftClick, outside) {
+		t.Fatal("a click after a pause goes through")
+	}
+
+	typeEditor(editor, "l")
+	pressEditor(editor, editorKey(tcell.KeyEscape))
+	if home.strayTap(tview.MouseLeftDown, outside) {
+		t.Fatal("Normal mode takes no typing, so the click goes through")
 	}
 }

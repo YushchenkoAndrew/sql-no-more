@@ -256,6 +256,19 @@ func (e *Editor) SetText(text string, cursorAtEnd bool) {
 	e.rev++
 }
 
+// MoveTo puts the cursor where the user pointed: a selection and a half typed
+// command are dropped, the mode otherwise stays, and Up and Down keep to the
+// new column.
+func (e *Editor) MoveTo(row, col int) {
+	if e.mode == Visual || e.mode == VisualLine {
+		e.mode = Normal
+	}
+
+	e.pend = pending{}
+	e.SetCursor(row, col)
+	e.setWant()
+}
+
 // SetCursor moves the cursor to a line and a byte column of the buffer. What is
 // out of the buffer is brought back into it, and a column in the middle of a
 // character moves to the start of that character. The text and the undo

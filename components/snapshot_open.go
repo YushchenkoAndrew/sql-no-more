@@ -174,6 +174,7 @@ func (table *ResultsTable) restoreSnapshot(snap resultdiff.Snapshot) string {
 	table.SetRecords(records)
 	table.Pagination.SetOffset(0)
 	table.Pagination.SetPageInfo(len(snap.Rows), false)
+	table.refreshResultsTitle()
 	table.SetQueryStatus(fmt.Sprintf("%d rows — a snapshot kept at %s, not the current result: run the query to refresh",
 		len(snap.Rows), snap.Taken.Local().Format("15:04:05")))
 

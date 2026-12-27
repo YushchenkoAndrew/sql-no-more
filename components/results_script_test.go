@@ -286,3 +286,37 @@ func TestASQLiteScriptKeepsEveryResult(t *testing.T) {
 		t.Fatalf("error = %q", table.state.error)
 	}
 }
+
+func TestTheTitleCountsTheRowsNextToTheTime(t *testing.T) {
+	table := runScript(t, &echoDriver{}, "SELECT 1; UPDATE a SET x = 1; SELECT 2")
+
+	read := func() (title, rows string) {
+		App.QueueUpdateDraw(func() { title, rows = table.GetTitle(), table.rowTotalText() })
+		return title, rows
+	}
+
+	title, rows := read()
+	if rows != "1 row" {
+		t.Fatalf("rows = %q", rows)
+	}
+	if want := formatElapsed(table.lastElapsed) + " · 1 row "; !strings.HasSuffix(title, want) {
+		t.Fatalf("title = %q, want it to end with %q", title, want)
+	}
+
+	// The change in the middle has no rows to count.
+	App.QueueUpdateDraw(func() { table.stepStatementResult(-1) })
+	if title, rows = read(); rows != "" || strings.Contains(title, "row") {
+		t.Fatalf("after a change: rows = %q, title = %q", rows, title)
+	}
+
+	App.QueueUpdateDraw(func() {
+		table.stepStatementResult(1)
+		table.SetRecords([][]string{{"a"}, {"1"}, {"2"}, {"3"}})
+		table.Pagination.ClearCount()
+		table.Pagination.SetPageInfo(3, true)
+		table.refreshResultsTitle()
+	})
+	if title, rows = read(); rows != "3+ rows" || !strings.HasSuffix(title, "3+ rows ") {
+		t.Fatalf("cut result: rows = %q, title = %q", rows, title)
+	}
+}

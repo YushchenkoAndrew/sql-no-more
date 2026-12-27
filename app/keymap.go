@@ -74,7 +74,7 @@ var Keymaps = KeymapSystem{
 	},
 	Groups: map[string]Map{
 		HomeGroup: {
-			Bind{Key: Key{Code: tcell.KeyCtrlH}, Cmd: cmd.MoveLeft, Description: "Focus tree"},
+			Bind{Key: Key{Code: tcell.KeyCtrlH}, Cmd: cmd.MoveLeft, Description: "Focus tree (while typing in the SQL editor this key deletes a word)"},
 			Bind{Key: Key{Code: tcell.KeyCtrlL}, Cmd: cmd.FocusEditor, Description: "Focus SQL editor (from the tree: open a new one)"},
 			Bind{Key: Key{Code: tcell.KeyCtrlK}, Cmd: cmd.FocusEditor, Description: "Focus SQL editor"},
 			Bind{Key: Key{Code: tcell.KeyCtrlT}, Cmd: cmd.NewEditor, Description: "Open a new SQL editor tab (works in the SQL editor too)"},

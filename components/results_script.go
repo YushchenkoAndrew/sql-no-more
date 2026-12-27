@@ -309,6 +309,7 @@ func (table *ResultsTable) showStatementResult(index int) {
 	count := max(0, len(result.records)-1)
 	table.Pagination.SetLimit(count)
 	table.Pagination.SetPageInfo(count, result.truncated)
+	table.refreshResultsTitle()
 
 	status := fmt.Sprintf("Statement %d of %d", index+1, script.of)
 	if len(script.results) > 1 {

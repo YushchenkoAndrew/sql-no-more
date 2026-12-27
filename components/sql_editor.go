@@ -134,6 +134,11 @@ type SQLEditor struct {
 	clipText  string
 	clipTimer *time.Timer
 
+	// typedAt is when a key was last typed in Insert mode (see editor_mouse.go).
+	typedAt time.Time
+	// popup is where the suggestions were last drawn, for clicks on them.
+	popup popupArea
+
 	// --- autocomplete ---
 	// dialect is the SQL of the connection: it decides what a string or a
 	// comment is, in the statement around the cursor and in the highlighting.
@@ -419,6 +424,9 @@ func (e *SQLEditor) handleKey(event *tcell.EventKey) {
 
 	// A key brings the view back to the cursor.
 	e.sideways = false
+	if mode == vimedit.Insert {
+		e.typedAt = time.Now()
+	}
 	defer e.armWhichKey()
 
 	// A terminal reports Escape followed quickly by a key as Alt+key. In
@@ -1180,6 +1188,8 @@ func (e *SQLEditor) drawAutocomplete(screen tcell.Screen, x, y, width, height, c
 	if popupX+popupWidth > x+width {
 		popupX = x + width - popupWidth
 	}
+
+	e.popup = popupArea{x: popupX, y: popupY, width: popupWidth, height: popupHeight}
 
 	// Draw popup border and background
 	borderStyle := tcell.StyleDefault.Foreground(app.Styles.AutocompleteTextColor).Background(app.Styles.AutocompleteBackgroundColor)

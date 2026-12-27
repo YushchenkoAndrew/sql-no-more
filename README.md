@@ -37,7 +37,7 @@ PostgreSQL · MySQL · SQLite · SQL Server · ClickHouse
 - **History that tells what happened.** The query history marks every run as worked, failed or stopped, with its time and row count, and `/` then `!` narrows it to the failures.
 - **Know where you are.** The line at the bottom shows the keys that work where the cursor is, and at its right the connection (`● PostgreSQL · localhost:5432 · focalpoint · READ ONLY`, a file name alone for SQLite), the state of the query of the editor, and the row and column of the cursor in the results. A connection that is lost says `DISCONNECTED` in red while the app tries it again every few seconds. It shows no user name and no password.
 - **Tabs that tell you.** The tab of an editor carries `●` when you have typed text that has not been run (it would be lost with the tab), `▶` while its query runs and `✗` when the last run failed and the text is still the one that failed.
-- **How long it took.** The title of the results shows the time of the query at its right (`[^j] Results · 83 ms`, `· 2.35 s`) for queries run in the editor.
+- **How long it took, and how many rows.** The title of the results shows the time of the query and the rows it gave at its right (`[^j] Results · 83 ms · 120 rows`) for queries run in the editor, and so does the bar at the bottom. A `+` after the number (`500+ rows`) says that there are more than were read.
 - **Looks right.** lazygit-style borders, the `sqlit` theme, ten presets, optional transparency.
 - **Mouse and touchpad.** Click to focus, swipe left/right (or hold `Ctrl` and turn the wheel) to scroll wide results, or a long name in the tree.
 
@@ -151,7 +151,10 @@ Everything is in [docs/configuration.md](docs/configuration.md#the-project-file)
 | `F8` | run only the statement under the cursor, or the selection |
 | `Ctrl-K` in Insert mode | open or take a completion |
 | `Ctrl-/` | comment the line or selection |
-| `Ctrl-Backspace` `Alt-Backspace` | delete the word before the cursor (Insert mode) |
+| `Ctrl-Backspace` `Alt-Backspace` | delete the word before the cursor (Insert mode). In a terminal that sends `Ctrl-H` for `Ctrl-Backspace`, the same key in Normal mode goes to the tree |
+| `Tab` `Shift-Tab` in Insert mode | indent by two spaces · remove one indent; with suggestions listed, next · previous suggestion instead |
+| `↓` `↑` · `Ctrl-N` `Ctrl-P` · `Enter` | with suggestions listed: next · previous · take it |
+| click | put the cursor there, or take the suggestion clicked. A click outside the editor within half a second of typing is ignored, so a touchpad tap does not move the keyboard away |
 | `Ctrl-A` | `EXPLAIN ANALYZE` of the selection or the statement under the cursor, in a new tab |
 | `Esc` | leave Insert (in Normal mode it does nothing; `Ctrl-J` goes to the results) |
 

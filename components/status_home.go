@@ -88,6 +88,11 @@ func (home *Home) statusContext() string {
 		running := table.IsQueryActive()
 		if text := queryStateText(running, table.Editor.RunFailed(), table.lastElapsed); text != "" {
 			parts = append(parts, text)
+
+			// The rows go with the time, not with "running" or "failed".
+			if rows := table.rowTotalText(); rows != "" && !running && !table.Editor.RunFailed() {
+				parts = append(parts, rows)
+			}
 		}
 	}
 

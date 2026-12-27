@@ -32,6 +32,7 @@ type Home struct {
 	vertical             wheelAccel
 	rowGlide, charGlide  glide
 	treePinned           bool
+	droppingClick        bool // see strayTap
 	treeWidth            int
 	HelpStatus           HelpStatus
 	HelpModal            *HelpModal
@@ -209,6 +210,10 @@ func NewHomePage(connection models.Connection, dbdriver drivers.Driver) *Home {
 	home.AddItem(maincontent, 0, 1, false)
 	home.AddItem(newStatusRow(&home.HelpStatus, home.statusRight), 1, 0, false)
 	home.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if event != nil && home.strayTap(action, event) {
+			return tview.MouseConsumed, nil
+		}
+
 		if action == tview.MouseLeftDown && event != nil {
 			x, y := event.Position()
 			home.focusPaneAt(x, y)
@@ -382,7 +387,7 @@ func (home *Home) showTable(databaseName, tableName string) {
 	}
 
 	table.FetchRecords(func() {
-		if !quitConfirmationVisible() {
+		if !quitConfirmationVisible() && !editorHasKeyboard() {
 			home.focusLeftWrapper()
 		}
 		keepQuitConfirmationFocused()
@@ -398,7 +403,7 @@ func (home *Home) showTable(databaseName, tableName string) {
 			// toggleLeftWrapper moves focus to the table; skip it while the quit
 			// dialog is up so a load finishing after 'q' can't steal focus from
 			// the dialog and leave it undismissable.
-			if !home.treePinned && home.leftWrapperVisible && !quitConfirmationVisible() {
+			if !home.treePinned && home.leftWrapperVisible && !quitConfirmationVisible() && !editorHasKeyboard() {
 				home.toggleLeftWrapper()
 			}
 		}
@@ -468,7 +473,7 @@ func (home *Home) ShowTableWithFilterFrom(origin *ResultsTable, databaseName, ta
 	home.recordJump(origin, home.TabbedPane.GetTabByReference(tabReference))
 
 	table.FetchRecords(func() {
-		if !quitConfirmationVisible() {
+		if !quitConfirmationVisible() && !editorHasKeyboard() {
 			home.focusLeftWrapper()
 		}
 		keepQuitConfirmationFocused()
@@ -486,7 +491,7 @@ func (home *Home) ShowTableWithFilterFrom(origin *ResultsTable, databaseName, ta
 			}
 		}
 
-		if !home.treePinned && home.leftWrapperVisible && !quitConfirmationVisible() {
+		if !home.treePinned && home.leftWrapperVisible && !quitConfirmationVisible() && !editorHasKeyboard() {
 			home.toggleLeftWrapper()
 		}
 		App.ForceDraw()
@@ -1188,6 +1193,33 @@ func (home *Home) scrollRows(x, y int, down bool) bool {
 	}
 
 	return true
+}
+
+// strayTap reports whether a button event belongs to a click that landed outside
+// the SQL editor while it was being typed in (see strayTapWindow). The press
+// decides, and the release and click that follow it go the same way.
+func (home *Home) strayTap(action tview.MouseAction, event *tcell.EventMouse) bool {
+	switch action {
+	case tview.MouseLeftDown, tview.MouseMiddleDown, tview.MouseRightDown:
+		editor, typing := app.App.GetFocus().(*SQLEditor)
+		x, y := event.Position()
+		home.droppingClick = typing && editor.typingNow() && !editor.InRect(x, y)
+
+		return home.droppingClick
+	case tview.MouseLeftUp, tview.MouseLeftClick, tview.MouseLeftDoubleClick,
+		tview.MouseMiddleUp, tview.MouseMiddleClick, tview.MouseMiddleDoubleClick,
+		tview.MouseRightUp, tview.MouseRightClick, tview.MouseRightDoubleClick:
+		return home.droppingClick
+	}
+
+	return false
+}
+
+// editorHasKeyboard reports whether the SQL editor has focus. A table that
+// finishes loading then leaves the tree and the keyboard as they are.
+func editorHasKeyboard() bool {
+	_, ok := app.App.GetFocus().(*SQLEditor)
+	return ok
 }
 
 // pointInTree tells whether a point of the screen is over the tree. The tree

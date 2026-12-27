@@ -593,6 +593,8 @@ func (table *ResultsTable) runEditorStreamQuery(ctx context.Context, run *editor
 
 		table.finishEditorQuery(run)
 		table.SetElapsed(elapsed)
+		// Every way out below may change what the title counts.
+		defer table.refreshResultsTitle()
 		if len(table.GetRecords()) == 0 && len(result.Columns) > 0 {
 			table.appendEditorQueryBatch(drivers.QueryBatch{Columns: result.Columns, ColumnInfo: result.ColumnInfo})
 			table.state.editorResultAvailable = true
